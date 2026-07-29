@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capish Worksheet Editor</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✏️</text></svg>">
+<style>
+  :root { --primary:#6eb9cf; --primary-dark:#4196B4; --green:#2b7e57; --red:#ba4941; }
+  body { margin:0; font-family:"Assistant","Segoe UI",system-ui,sans-serif; background:#F7F7F7; }
+  #topbar { display:flex; align-items:center; gap:12px; padding:10px 18px; color:#fff;
+    background:linear-gradient(90deg,var(--primary),var(--primary-dark)); font-weight:700; }
+  #topbar .status { font-weight:400; font-size:0.9rem; opacity:0.95; }
+  #frame { border:0; width:100%; height:calc(100vh - 46px); background:#F7F7F7; }
+  #center { max-width:460px; margin:14vh auto; background:#fff; border-radius:12px;
+    padding:30px 34px; box-shadow:0 2px 10px #00000022; line-height:1.7; }
+  .btn { border:0; border-radius:999px; padding:10px 22px; font-weight:700; cursor:pointer;
+    background:var(--primary); color:#fff; font-family:inherit; font-size:1rem; }
+  .err { color:var(--red); font-weight:600; }
+</style>
+</head>
+<body>
+<div id="topbar">✏️ Capish Worksheet Editor <span class="status" id="status"></span></div>
+<div id="main"><div id="center">Loading…</div></div>
+<script>
+"use strict";
+// Configuration: the OAuth client ID of the Hilma internal "Capish Worksheet
+// Editor" app (Google Cloud console → Credentials → OAuth client, Web app,
+// authorized JS origin = this site's origin). Set by the admin.
+var CLIENT_ID = "__CLIENT_ID_PLACEHOLDER__";
+var SCOPE = "https://www.googleapis.com/auth/drive";
+
+var fileId = new URLSearchParams(location.search).get("fileId") || "";
+var token = null, fileText = "", frame = null, saving = false, pendingSrc = null;
+
+function setStatus(t, isErr) {
+  var s = document.getElementById("status");
+  s.textContent = t; s.style.color = isErr ? "#ffe0dd" : "";
+}
+function centerMsg(html) {
+  document.getElementById("main").innerHTML = '<div id="center">' + html + "</div>";
+}
+
+function boot() {
+  if (CLIENT_ID.indexOf("PLACEHOLDER") >= 0) {
+    centerMsg("<h3>Almost ready</h3><p>The editor is not activated yet — the administrator " +
+      "needs to finish a one-time setup step (OAuth client). Please tell Doron.</p>");
+    return;
+  }
+  if (!fileId) {
+    centerMsg("<h3>No worksheet selected</h3><p>Open the editor from the worksheet's " +
+      "<b>Edit in a browser</b> button in Claude, so it knows which worksheet to load.</p>");
+    return;
+  }
+  centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account to load the worksheet.</p>" +
+    '<button class="btn" id="signin">Sign in with Google</button>');
+  var tc = google.accounts.oauth2.initTokenClient({
+    client_id: CLIENT_ID, scope: SCOPE, hint: "", prompt: "",
+    callback: function (resp) {
+      if (resp.error) { centerMsg('<p class="err">Sign-in failed: ' + resp.error + "</p>"); return; }
+      token = resp.access_token; loadFile();
+    }
+  });
+  document.getElementById("signin").onclick = function () { tc.requestAccessToken(); };
+  // try silent first
+  tc.requestAccessToken({ prompt: "none" });
+}
+
+function loadFile() {
+  setStatus("loading worksheet…");
+  fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) +
+        "?alt=media&supportsAllDrives=true",
+        { headers: { Authorization: "Bearer " + token } })
+    .then(function (r) { if (!r.ok) throw new Error("Drive read failed (" + r.status + ")"); return r.text(); })
+    .then(function (txt) {
+      fileText = txt;
+      document.getElementById("main").innerHTML = '<iframe id="frame" sandbox="allow-scripts"></iframe>';
+      frame = document.getElementById("frame");
+      frame.srcdoc = txt;
+      frame.addEventListener("load", function () {
+        frame.contentWindow.postMessage({ capishBridge: true }, "*");
+        setStatus("editing — changes save to Google Drive automatically");
+      });
+    })
+    .catch(function (err) {
+      centerMsg('<p class="err">' + err.message + "</p><p>Check that you signed in with the " +
+        "@hilma.tech account that has access to the Capish shared drive, then reload.</p>");
+    });
+}
+
+window.addEventListener("message", function (ev) {
+  var d = ev.data || {};
+  if (!d.capishSave) return;
+  if (saving) { pendingSrc = d.capishSave; return; }
+  saveToDrive(d.capishSave);
+});
+
+function saveToDrive(src) {
+  saving = true; setStatus("saving…");
+  fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) +
+        "?uploadType=media&supportsAllDrives=true",
+        { method: "PATCH",
+          headers: { Authorization: "Bearer " + token, "Content-Type": "text/html" },
+          body: src })
+    .then(function (r) {
+      var ok = r.ok; saving = false;
+      frame.contentWindow.postMessage({ capishSaved: true, ok: ok }, "*");
+      setStatus(ok ? "saved to Google Drive ✓" : "save failed — retrying on next change", !ok);
+      if (pendingSrc) { var p = pendingSrc; pendingSrc = null; saveToDrive(p); }
+    })
+    .catch(function () {
+      saving = false;
+      frame.contentWindow.postMessage({ capishSaved: true, ok: false }, "*");
+      setStatus("save failed — check your connection", true);
+    });
+}
+</script>
+<script src="https://accounts.google.com/gsi/client" async onload="boot()"></script>
+</body>
+</html>
