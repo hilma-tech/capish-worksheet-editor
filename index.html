@@ -27,7 +27,7 @@
 // Configuration: the OAuth client ID of the Hilma internal "Capish Worksheet
 // Editor" app (Google Cloud console → Credentials → OAuth client, Web app,
 // authorized JS origin = this site's origin). Set by the admin.
-var CLIENT_ID = "__CLIENT_ID_PLACEHOLDER__";
+var CLIENT_ID = "761279191901-echgp8hs9abm8316nabhf2gg9fbu17fk.apps.googleusercontent.com";
 var SCOPE = "https://www.googleapis.com/auth/drive";
 
 var fileId = new URLSearchParams(location.search).get("fileId") || "";
@@ -55,7 +55,7 @@ function boot() {
   centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account to load the worksheet.</p>" +
     '<button class="btn" id="signin">Sign in with Google</button>');
   var tc = google.accounts.oauth2.initTokenClient({
-    client_id: CLIENT_ID, scope: SCOPE, hint: "", prompt: "",
+    client_id: CLIENT_ID, scope: SCOPE, hd: "hilma.tech", prompt: "",
     callback: function (resp) {
       if (resp.error) { centerMsg('<p class="err">Sign-in failed: ' + resp.error + "</p>"); return; }
       token = resp.access_token; loadFile();
