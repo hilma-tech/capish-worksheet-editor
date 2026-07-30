@@ -28,7 +28,7 @@
 // Editor" app (Google Cloud console → Credentials → OAuth client, Web app,
 // authorized JS origin = this site's origin). Set by the admin.
 var CLIENT_ID = "761279191901-echgp8hs9abm8316nabhf2gg9fbu17fk.apps.googleusercontent.com";
-var SCOPE = "https://www.googleapis.com/auth/drive";
+var SCOPE = "https://www.googleapis.com/auth/drive openid email";
 
 var fileId = new URLSearchParams(location.search).get("fileId") || "";
 var token = null, fileText = "", frame = null, saving = false, pendingSrc = null;
@@ -41,29 +41,47 @@ function centerMsg(html) {
   document.getElementById("main").innerHTML = '<div id="center">' + html + "</div>";
 }
 
+function cacheGet(k) {
+  try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; }
+}
+function cacheSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+function sessionExpired() {
+  try { localStorage.removeItem("capishTok"); } catch (e) {}
+  token = null;
+  boot();
+}
+
 function boot() {
-  if (CLIENT_ID.indexOf("PLACEHOLDER") >= 0) {
-    centerMsg("<h3>Almost ready</h3><p>The editor is not activated yet — the administrator " +
-      "needs to finish a one-time setup step (OAuth client). Please tell Doron.</p>");
-    return;
-  }
   if (!fileId) {
     centerMsg("<h3>No worksheet selected</h3><p>Open the editor from the worksheet's " +
       "<b>Edit in a browser</b> button in Claude, so it knows which worksheet to load.</p>");
     return;
   }
+  // layer 1: a still-valid cached token means zero clicks (shared across tabs)
+  var cached = cacheGet("capishTok");
+  if (cached && cached.exp > Date.now()) { token = cached.t; loadFile(); return; }
+
+  var hint = cacheGet("capishHint") || "";
   centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account to load the worksheet.</p>" +
-    '<button class="btn" id="signin">Sign in with Google</button>');
+    '<button class="btn" id="signin">' + (hint ? "Continue as " + hint : "Sign in with Google") + "</button>");
   var tc = google.accounts.oauth2.initTokenClient({
-    client_id: CLIENT_ID, scope: SCOPE, hd: "hilma.tech", prompt: "",
+    client_id: CLIENT_ID, scope: SCOPE, hd: "hilma.tech", prompt: "", hint: hint,
     callback: function (resp) {
       if (resp.error) { centerMsg('<p class="err">Sign-in failed: ' + resp.error + "</p>"); return; }
-      token = resp.access_token; loadFile();
+      token = resp.access_token;
+      var ttl = (resp.expires_in ? resp.expires_in : 3500) * 1000;
+      cacheSet("capishTok", { t: token, exp: Date.now() + ttl - 60000 });
+      // layer 2: remember the account so the next popup auto-completes
+      fetch("https://openidconnect.googleapis.com/v1/userinfo",
+            { headers: { Authorization: "Bearer " + token } })
+        .then(function (r) { return r.json(); })
+        .then(function (u) { if (u.email) cacheSet("capishHint", u.email); })
+        .catch(function () {});
+      loadFile();
     }
   });
   document.getElementById("signin").onclick = function () { tc.requestAccessToken(); };
-  // try silent first
-  tc.requestAccessToken({ prompt: "none" });
 }
 
 function loadFile() {
@@ -71,7 +89,10 @@ function loadFile() {
   fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) +
         "?alt=media&supportsAllDrives=true",
         { headers: { Authorization: "Bearer " + token } })
-    .then(function (r) { if (!r.ok) throw new Error("Drive read failed (" + r.status + ")"); return r.text(); })
+    .then(function (r) {
+      if (r.status === 401) { sessionExpired(); throw new Error("signing in again…"); }
+      if (!r.ok) throw new Error("Drive read failed (" + r.status + ")");
+      return r.text(); })
     .then(function (txt) {
       fileText = txt;
       document.getElementById("main").innerHTML = '<iframe id="frame" sandbox="allow-scripts"></iframe>';
@@ -103,6 +124,7 @@ function saveToDrive(src) {
           headers: { Authorization: "Bearer " + token, "Content-Type": "text/html" },
           body: src })
     .then(function (r) {
+      if (r.status === 401) { saving = false; setStatus("session expired — reload this page to sign in again", true); return; }
       var ok = r.ok; saving = false;
       frame.contentWindow.postMessage({ capishSaved: true, ok: ok }, "*");
       setStatus(ok ? "saved to Google Drive ✓" : "save failed — retrying on next change", !ok);
