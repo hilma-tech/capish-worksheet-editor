@@ -109,31 +109,190 @@ function loadFile() {
     });
 }
 
+var pendingApprove = null;
+
 window.addEventListener("message", function (ev) {
   var d = ev.data || {};
-  if (!d.capishSave) return;
-  if (saving) { pendingSrc = d.capishSave; return; }
-  saveToDrive(d.capishSave);
+  if (d.capishSave) {
+    if (saving) { pendingSrc = d.capishSave; return; }
+    saveToDrive(d.capishSave);
+  }
+  if (d.capishApprove) {
+    if (saving) { pendingApprove = d.capishApprove; return; }
+    approveFlow(d.capishApprove);
+  }
 });
 
 function saveToDrive(src) {
   saving = true; setStatus("saving…");
-  fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) +
-        "?uploadType=media&supportsAllDrives=true",
+  patchFile(src)
+    .then(function (meta) {
+      saving = false;
+      frame.contentWindow.postMessage({ capishSaved: true, ok: !!meta }, "*");
+      setStatus(meta ? "saved to Google Drive ✓" : "save failed — retrying on next change", !meta);
+      drainQueue();
+    })
+    .catch(function (err) {
+      saving = false;
+      if (err && err.expired) { setStatus("session expired — reload this page to sign in again", true); return; }
+      frame.contentWindow.postMessage({ capishSaved: true, ok: false }, "*");
+      setStatus("save failed — check your connection", true);
+      drainQueue();
+    });
+}
+
+function drainQueue() {
+  if (pendingSrc) { var p = pendingSrc; pendingSrc = null; saveToDrive(p); return; }
+  if (pendingApprove) { var a = pendingApprove; pendingApprove = null; approveFlow(a); }
+}
+
+function patchFile(src) {
+  return fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) +
+        "?uploadType=media&supportsAllDrives=true&fields=id,name,modifiedTime,parents",
         { method: "PATCH",
           headers: { Authorization: "Bearer " + token, "Content-Type": "text/html" },
           body: src })
     .then(function (r) {
-      if (r.status === 401) { saving = false; setStatus("session expired — reload this page to sign in again", true); return; }
-      var ok = r.ok; saving = false;
-      frame.contentWindow.postMessage({ capishSaved: true, ok: ok }, "*");
-      setStatus(ok ? "saved to Google Drive ✓" : "save failed — retrying on next change", !ok);
-      if (pendingSrc) { var p = pendingSrc; pendingSrc = null; saveToDrive(p); }
+      if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
+      if (!r.ok) return null;
+      return r.json();
+    });
+}
+
+// ---- one-click approve: save the file, then refresh the shared _INDEX doc
+// (the index is how other sessions discover worksheets and their status,
+// so approval is only complete once a new snapshot exists).
+function approveFlow(src) {
+  saving = true; setStatus("approving…");
+  var ws = {};
+  try {
+    var m = src.match(/<script type="application\/json" id="worksheet-data">\s*([\s\S]*?)\s*<\/script>/);
+    if (m) ws = JSON.parse(m[1]);
+  } catch (e) {}
+  patchFile(src)
+    .then(function (meta) {
+      if (!meta) throw new Error("could not save the worksheet");
+      return updateIndex(meta, ws);
     })
-    .catch(function () {
+    .then(function () {
       saving = false;
-      frame.contentWindow.postMessage({ capishSaved: true, ok: false }, "*");
-      setStatus("save failed — check your connection", true);
+      frame.contentWindow.postMessage({ capishApproved: true, ok: true }, "*");
+      setStatus("approved ✓ — saved to Google Drive");
+      drainQueue();
+    })
+    .catch(function (err) {
+      saving = false;
+      if (err && err.expired) { setStatus("session expired — reload this page to sign in again", true); return; }
+      frame.contentWindow.postMessage({ capishApproved: true, ok: false, reason: String((err && err.message) || err) }, "*");
+      setStatus("approval incomplete — " + ((err && err.message) || err), true);
+      drainQueue();
+    });
+}
+
+function api(path) {
+  return fetch("https://www.googleapis.com/drive/v3/" + path +
+               (path.indexOf("?") >= 0 ? "&" : "?") + "supportsAllDrives=true&includeItemsFromAllDrives=true",
+               { headers: { Authorization: "Bearer " + token } })
+    .then(function (r) {
+      if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
+      if (!r.ok) throw new Error("Drive request failed (" + r.status + ")");
+      return r;
+    });
+}
+
+var IDX_COLS = ["base_name", "drive_file_id", "track", "module", "kind", "topic",
+                "review_status", "modified_utc", "model", "current"];
+
+function updateIndex(meta, ws) {
+  var folder = meta.parents && meta.parents[0];
+  var lookup = folder ? Promise.resolve(folder)
+    : api("files/" + encodeURIComponent(fileId) + "?fields=parents")
+        .then(function (r) { return r.json(); })
+        .then(function (f) { return f.parents && f.parents[0]; });
+  return lookup.then(function (parent) {
+    if (!parent) throw new Error("worksheet folder not found");
+    // snapshots live in the "_indexes" subfolder (fall back to the
+    // worksheet folder itself for pre-subfolder ledgers)
+    var fq = encodeURIComponent("'" + parent + "' in parents and name='_indexes' and " +
+      "mimeType='application/vnd.google-apps.folder' and trashed=false");
+    return api("files?q=" + fq + "&pageSize=1&fields=files(id)")
+      .then(function (r) { return r.json(); })
+      .then(function (d) { return (d.files && d.files[0] && d.files[0].id) || parent; });
+  }).then(function (idxFolder) {
+    var q = encodeURIComponent("'" + idxFolder + "' in parents and name contains '_INDEX' and trashed=false");
+    return api("files?q=" + q + "&orderBy=modifiedTime desc&pageSize=1&fields=files(id,name)")
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var idx = d.files && d.files[0];
+        if (!idx) throw new Error("shared index not found");
+        return api("files/" + encodeURIComponent(idx.id) + "/export?mimeType=" + encodeURIComponent("text/html"))
+          .then(function (r) { return r.text(); });
+      })
+      .then(function (htmlText) {
+        var rows = parseIndex(htmlText);
+        var found = false;
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i][1] === fileId) {
+            rows[i][6] = "approved"; rows[i][7] = meta.modifiedTime; rows[i][9] = "Y";
+            found = true;
+          }
+        }
+        if (!found) {
+          var pos = ws.position || {};
+          rows.push([String(meta.name || "").replace(/\.preview\.html$/, ""), fileId,
+                     pos.track || "?", pos.module || "?", ws.kind || "?",
+                     ws.topic || ws.title || "", "approved", meta.modifiedTime,
+                     (ws.generation || {}).model || "?", "Y"]);
+        }
+        return createIndexDoc(idxFolder, rows);
+      });
+  });
+}
+
+function parseIndex(htmlText) {
+  var doc = new DOMParser().parseFromString(htmlText, "text/html");
+  var rows = [];
+  var trs = doc.querySelectorAll("tr");
+  for (var i = 0; i < trs.length; i++) {
+    var cells = trs[i].querySelectorAll("td,th");
+    var vals = [];
+    for (var j = 0; j < cells.length; j++) vals.push((cells[j].textContent || "").trim());
+    if (vals.length && vals[0] && vals[0] !== "base_name") {
+      while (vals.length < IDX_COLS.length) vals.push("");
+      rows.push(vals.slice(0, IDX_COLS.length));
+    }
+  }
+  return rows;
+}
+
+function createIndexDoc(parent, rows) {
+  function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function pad(n) { return String(n).length < 2 ? "0" + n : String(n); }
+  var d = new Date();
+  var stamp = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()) +
+              "T" + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + "Z";
+  var cells = rows.map(function (r) {
+    return "<tr>" + r.map(function (c) { return "<td>" + esc(c) + "</td>"; }).join("") + "</tr>";
+  }).join("");
+  var body = "<h1>CAPISH LEDGER INDEX v1</h1>" +
+    "<p>Snapshot: " + stamp + " (created by the worksheet editor on approve).</p>" +
+    "<table border='1'><tr>" + IDX_COLS.map(function (c) { return "<th>" + c + "</th>"; }).join("") +
+    "</tr>" + cells + "</table>";
+  var metaPart = JSON.stringify({ name: "_INDEX " + stamp, parents: [parent],
+                                  mimeType: "application/vnd.google-apps.document" });
+  var boundary = "capish" + Math.random().toString(36).slice(2);
+  var payload = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+    metaPart + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" +
+    body + "\r\n--" + boundary + "--";
+  return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true",
+               { method: "POST",
+                 headers: { Authorization: "Bearer " + token,
+                            "Content-Type": "multipart/related; boundary=" + boundary },
+                 body: payload })
+    .then(function (r) {
+      if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
+      if (!r.ok) throw new Error("index snapshot failed (" + r.status + ")");
+      return r.json();
     });
 }
 </script>
