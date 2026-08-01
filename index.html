@@ -84,6 +84,46 @@ function boot() {
   document.getElementById("signin").onclick = function () { tc.requestAccessToken(); };
 }
 
+// ---- mid-session token expiry: Google access tokens last ~1h but editing
+// sessions can outlive them. Instead of demanding a page reload (losing the
+// teacher's place), park the failed action, show one "Sign in again" button,
+// and resume the action the moment the new token arrives.
+var reauthPending = null;
+
+function showReauth(retry) {
+  reauthPending = retry;
+  try { localStorage.removeItem("capishTok"); } catch (e) {}
+  token = null;
+  setStatus("signed out — click Sign in again to continue", true);
+  var bar = document.getElementById("reauth");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "reauth";
+    bar.style.cssText = "position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:200;" +
+      "background:#fff;border-radius:12px;box-shadow:0 4px 18px #00000033;padding:14px 22px;" +
+      "display:flex;gap:14px;align-items:center;font-weight:600";
+    bar.innerHTML = 'Your sign-in expired. <button class="btn" id="reauth-btn">Sign in again</button>';
+    document.body.appendChild(bar);
+    var hint = cacheGet("capishHint") || "";
+    var tc = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID, scope: SCOPE, hd: "hilma.tech", prompt: "", hint: hint,
+      callback: function (resp) {
+        if (resp.error) { setStatus("sign-in failed: " + resp.error, true); return; }
+        token = resp.access_token;
+        var ttl = (resp.expires_in ? resp.expires_in : 3500) * 1000;
+        cacheSet("capishTok", { t: token, exp: Date.now() + ttl - 60000 });
+        bar.remove();
+        setStatus("signed in — finishing what you started…");
+        var go = reauthPending; reauthPending = null;
+        if (go) go();
+      }
+    });
+    document.getElementById("reauth-btn").onclick = function () { tc.requestAccessToken(); };
+  }
+  // tell the worksheet so its overlay explains reality instead of guessing
+  if (frame && frame.contentWindow) frame.contentWindow.postMessage({ capishAuth: true }, "*");
+}
+
 function loadFile() {
   setStatus("loading worksheet…");
   fetch("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) +
@@ -134,7 +174,7 @@ function saveToDrive(src) {
     })
     .catch(function (err) {
       saving = false;
-      if (err && err.expired) { setStatus("session expired — reload this page to sign in again", true); return; }
+      if (err && err.expired) { showReauth(function () { saveToDrive(src); }); return; }
       frame.contentWindow.postMessage({ capishSaved: true, ok: false }, "*");
       setStatus("save failed — check your connection", true);
       drainQueue();
@@ -182,7 +222,7 @@ function approveFlow(src) {
     })
     .catch(function (err) {
       saving = false;
-      if (err && err.expired) { setStatus("session expired — reload this page to sign in again", true); return; }
+      if (err && err.expired) { showReauth(function () { approveFlow(src); }); return; }
       frame.contentWindow.postMessage({ capishApproved: true, ok: false, reason: String((err && err.message) || err) }, "*");
       setStatus("approval incomplete — " + ((err && err.message) || err), true);
       drainQueue();
