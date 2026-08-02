@@ -29,8 +29,20 @@
 // authorized JS origin = this site's origin). Set by the admin.
 var CLIENT_ID = "761279191901-echgp8hs9abm8316nabhf2gg9fbu17fk.apps.googleusercontent.com";
 var SCOPE = "https://www.googleapis.com/auth/drive openid email";
+// The Ledger — "Capish Generated Content" shared folder. Needed so edit
+// links can carry just a worksheet NAME and we resolve (or create) the
+// file ourselves, instead of depending on a Drive file ID existing before
+// the link is rendered.
+var LEDGER = "1jOOeYZpm7v4RXk6z_pzKuE0a1YtpC4oM";
 
-var fileId = new URLSearchParams(location.search).get("fileId") || "";
+var qs = new URLSearchParams(location.search);
+var fileId = qs.get("fileId") || "";
+var wsName = qs.get("name") || "";
+// #data=<base64url gzip of the worksheet JSON> — the link carries the
+// content itself, so a worksheet that was never saved to Drive gets
+// created right here on first click (the click IS the save). Ignored
+// whenever the named file already exists: Drive is the truth.
+var fragData = (location.hash.match(/[#&]data=([^&]+)/) || [])[1] || "";
 var token = null, fileText = "", frame = null, saving = false, pendingSrc = null;
 
 function setStatus(t, isErr) {
@@ -53,14 +65,14 @@ function sessionExpired() {
 }
 
 function boot() {
-  if (!fileId) {
+  if (!fileId && !wsName) {
     centerMsg("<h3>No worksheet selected</h3><p>Open the editor from the worksheet's " +
       "<b>Edit in a browser</b> button in Claude, so it knows which worksheet to load.</p>");
     return;
   }
   // layer 1: a still-valid cached token means zero clicks (shared across tabs)
   var cached = cacheGet("capishTok");
-  if (cached && cached.exp > Date.now()) { token = cached.t; loadFile(); return; }
+  if (cached && cached.exp > Date.now()) { token = cached.t; start(); return; }
 
   var hint = cacheGet("capishHint") || "";
   centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account to load the worksheet.</p>" +
@@ -78,10 +90,113 @@ function boot() {
         .then(function (r) { return r.json(); })
         .then(function (u) { if (u.email) cacheSet("capishHint", u.email); })
         .catch(function () {});
-      loadFile();
+      start();
     }
   });
   document.getElementById("signin").onclick = function () { tc.requestAccessToken(); };
+}
+
+function start() { if (fileId) { loadFile(); } else { resolveName(); } }
+
+// Name-based entry: find the worksheet in the Ledger by its exact file
+// name. Not found + the link carries data → materialize it (create the
+// file and register it in the shared index). Not found + no data → say so
+// honestly. Duplicated names (rare failure debris) resolve to the newest
+// file; the admin's janitor reconciles the rest.
+function resolveName() {
+  setStatus("finding the worksheet…");
+  var q = encodeURIComponent("'" + LEDGER + "' in parents and name='" +
+    wsName.replace(/\\/g, "").replace(/'/g, "\\'") + "' and trashed=false");
+  api("files?q=" + q + "&orderBy=modifiedTime desc&pageSize=2&fields=files(id,name,modifiedTime)")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var f = (d.files || [])[0];
+      if (f) { fileId = f.id; loadFile(); return; }
+      if (fragData) { createFromData(); return; }
+      centerMsg("<h3>Not in the shared folder yet</h3><p>This worksheet has not been saved " +
+        "to the shared folder, so there is nothing to edit here yet.</p>" +
+        "<p>Go back to Claude, ask it to <b>save the worksheet</b>, and click the edit " +
+        "button again.</p>");
+    })
+    .catch(function (err) {
+      if (err && err.expired) { showReauth(resolveName); return; }
+      centerMsg('<p class="err">' + escHtml(err.message || String(err)) + "</p><p>Check that you " +
+        "signed in with the @hilma.tech account that has access to the Capish shared folder, " +
+        "then reload.</p>");
+    });
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                  .replace(/"/g, "&quot;");
+}
+
+function inflateData(b64url) {
+  var b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  var bin = atob(b64), bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Response(new Blob([bytes]).stream()
+    .pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
+// The click IS the save: build the full worksheet .html from the JSON in
+// the link + the hosted template (kept in lockstep with the skill's
+// render_preview.py), create it in the Ledger, register the index row,
+// then open it for editing like any other worksheet.
+function createFromData() {
+  setStatus("saving the worksheet to the shared folder…");
+  Promise.all([
+    inflateData(fragData),
+    fetch("template.html").then(function (r) {
+      if (!r.ok) throw new Error("editor template missing (" + r.status + ")");
+      return r.text();
+    })
+  ]).then(function (both) {
+    var ws = JSON.parse(both[0]);
+    var payload = JSON.stringify(ws, null, 1).replace(/</g, "\\u003c");
+    var selfUrl = location.origin + location.pathname + "?name=" + encodeURIComponent(wsName);
+    var src = both[1]
+      .replace(/(<script type="application\/json" id="worksheet-data">)[\s\S]*?(<\/script>)/,
+               function (m, a, b) { return a + "\n" + payload + "\n" + b; })
+      .split("__CAPISH_TITLE__").join(escHtml(ws.title || "Worksheet"))
+      .split("__CAPISH_FNAME__").join(escHtml(wsName))
+      .split("__CAPISH_EDITURL__").join(escHtml(selfUrl));
+    return createFile(src).then(function (meta) {
+      fileId = meta.id; fileText = src;
+      // the shared index is how every other session discovers this file —
+      // but a failed row must not block the teacher from editing NOW
+      return updateIndexRow(meta, ws, (ws.review || {}).status || "draft")
+        .then(function () { openFrame(src); })
+        .catch(function () {
+          openFrame(src);
+          setStatus("editing — saved; the shared record catches up on approve");
+        });
+    });
+  }).catch(function (err) {
+    if (err && err.expired) { showReauth(createFromData); return; }
+    centerMsg('<p class="err">Could not save the worksheet: ' + escHtml((err && err.message) || err) +
+      "</p><p>Go back to Claude and ask it to save the worksheet, then try again.</p>");
+  });
+}
+
+function createFile(src) {
+  var metaPart = JSON.stringify({ name: wsName, parents: [LEDGER], mimeType: "text/html" });
+  var boundary = "capish" + Math.random().toString(36).slice(2);
+  var payload = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+    metaPart + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" +
+    src + "\r\n--" + boundary + "--";
+  return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart" +
+               "&supportsAllDrives=true&fields=id,name,modifiedTime,parents",
+               { method: "POST",
+                 headers: { Authorization: "Bearer " + token,
+                            "Content-Type": "multipart/related; boundary=" + boundary },
+                 body: payload })
+    .then(function (r) {
+      if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
+      if (!r.ok) throw new Error("Drive create failed (" + r.status + ")");
+      return r.json();
+    });
 }
 
 // ---- mid-session token expiry: Google access tokens last ~1h but editing
@@ -135,18 +250,22 @@ function loadFile() {
       return r.text(); })
     .then(function (txt) {
       fileText = txt;
-      document.getElementById("main").innerHTML = '<iframe id="frame" sandbox="allow-scripts"></iframe>';
-      frame = document.getElementById("frame");
-      frame.srcdoc = txt;
-      frame.addEventListener("load", function () {
-        frame.contentWindow.postMessage({ capishBridge: true }, "*");
-        setStatus("editing — changes save to Google Drive automatically");
-      });
+      openFrame(txt);
     })
     .catch(function (err) {
       centerMsg('<p class="err">' + err.message + "</p><p>Check that you signed in with the " +
         "@hilma.tech account that has access to the Capish shared drive, then reload.</p>");
     });
+}
+
+function openFrame(txt) {
+  document.getElementById("main").innerHTML = '<iframe id="frame" sandbox="allow-scripts"></iframe>';
+  frame = document.getElementById("frame");
+  frame.srcdoc = txt;
+  frame.addEventListener("load", function () {
+    frame.contentWindow.postMessage({ capishBridge: true }, "*");
+    setStatus("editing — changes save to Google Drive automatically");
+  });
 }
 
 var pendingApprove = null;
@@ -212,7 +331,7 @@ function approveFlow(src) {
   patchFile(src)
     .then(function (meta) {
       if (!meta) throw new Error("could not save the worksheet");
-      return updateIndex(meta, ws);
+      return updateIndexRow(meta, ws, "approved");
     })
     .then(function () {
       saving = false;
@@ -243,7 +362,12 @@ function api(path) {
 var IDX_COLS = ["base_name", "drive_file_id", "track", "module", "kind", "topic",
                 "review_status", "modified_utc", "model", "current"];
 
-function updateIndex(meta, ws) {
+// Revisions share one index row: "<base>__rN" belongs to the same
+// worksheet as "<base>", and the row is repointed at whichever file is
+// current (matches the skill's protocol and the janitor's grouping).
+function groupOf(baseName) { return String(baseName).replace(/__r\d+$/, ""); }
+
+function updateIndexRow(meta, ws, status) {
   var folder = meta.parents && meta.parents[0];
   var lookup = folder ? Promise.resolve(folder)
     : api("files/" + encodeURIComponent(fileId) + "?fields=parents")
@@ -270,18 +394,26 @@ function updateIndex(meta, ws) {
       })
       .then(function (htmlText) {
         var rows = parseIndex(htmlText);
+        var base = String(meta.name || "").replace(/\.preview\.html$/, "");
+        var pos = ws.position || {};
         var found = false;
         for (var i = 0; i < rows.length; i++) {
-          if (rows[i][1] === fileId) {
-            rows[i][6] = "approved"; rows[i][7] = meta.modifiedTime; rows[i][9] = "Y";
+          // match by file ID or by worksheet group — a revision repoints
+          // its worksheet's existing row instead of growing a second one
+          if (rows[i][1] === fileId || groupOf(rows[i][0]) === groupOf(base)) {
+            rows[i][0] = base; rows[i][1] = fileId;
+            rows[i][2] = pos.track || rows[i][2]; rows[i][3] = pos.module || rows[i][3];
+            rows[i][4] = ws.kind || rows[i][4];
+            rows[i][5] = ws.topic || ws.title || rows[i][5];
+            rows[i][6] = status; rows[i][7] = meta.modifiedTime;
+            rows[i][8] = (ws.generation || {}).model || rows[i][8];
+            rows[i][9] = "Y";
             found = true;
           }
         }
         if (!found) {
-          var pos = ws.position || {};
-          rows.push([String(meta.name || "").replace(/\.preview\.html$/, ""), fileId,
-                     pos.track || "?", pos.module || "?", ws.kind || "?",
-                     ws.topic || ws.title || "", "approved", meta.modifiedTime,
+          rows.push([base, fileId, pos.track || "?", pos.module || "?", ws.kind || "?",
+                     ws.topic || ws.title || "", status, meta.modifiedTime,
                      (ws.generation || {}).model || "?", "Y"]);
         }
         return createIndexDoc(idxFolder, rows);
@@ -315,7 +447,7 @@ function createIndexDoc(parent, rows) {
     return "<tr>" + r.map(function (c) { return "<td>" + esc(c) + "</td>"; }).join("") + "</tr>";
   }).join("");
   var body = "<h1>CAPISH LEDGER INDEX v1</h1>" +
-    "<p>Snapshot: " + stamp + " (created by the worksheet editor on approve).</p>" +
+    "<p>Snapshot: " + stamp + " (created by the worksheet editor).</p>" +
     "<table border='1'><tr>" + IDX_COLS.map(function (c) { return "<th>" + c + "</th>"; }).join("") +
     "</tr>" + cells + "</table>";
   var metaPart = JSON.stringify({ name: "_INDEX " + stamp, parents: [parent],
