@@ -35,14 +35,14 @@ var SCOPE = "https://www.googleapis.com/auth/drive openid email";
 // the link is rendered.
 var LEDGER = "1jOOeYZpm7v4RXk6z_pzKuE0a1YtpC4oM";
 
-var qs = new URLSearchParams(location.search);
-var fileId = qs.get("fileId") || "";
-var wsName = qs.get("name") || "";
-// #data=<base64url gzip of the worksheet JSON> — the link carries the
-// content itself, so a worksheet that was never saved to Drive gets
-// created right here on first click (the click IS the save). Ignored
-// whenever the named file already exists: Drive is the truth.
+// Links carry a worksheet NAME (resolved in the Ledger here) and the
+// worksheet JSON gzipped into #data — so a worksheet that was never saved
+// to Drive gets created right here on first click (the click IS the
+// save). The fragment is ignored whenever the named file already exists:
+// Drive is the truth. The Drive file ID is internal only, never a URL.
+var wsName = new URLSearchParams(location.search).get("name") || "";
 var fragData = (location.hash.match(/[#&]data=([^&]+)/) || [])[1] || "";
+var fileId = "";
 var token = null, fileText = "", frame = null, saving = false, pendingSrc = null;
 
 function setStatus(t, isErr) {
@@ -65,14 +65,14 @@ function sessionExpired() {
 }
 
 function boot() {
-  if (!fileId && !wsName) {
+  if (!wsName) {
     centerMsg("<h3>No worksheet selected</h3><p>Open the editor from the worksheet's " +
       "<b>Edit in a browser</b> button in Claude, so it knows which worksheet to load.</p>");
     return;
   }
   // layer 1: a still-valid cached token means zero clicks (shared across tabs)
   var cached = cacheGet("capishTok");
-  if (cached && cached.exp > Date.now()) { token = cached.t; start(); return; }
+  if (cached && cached.exp > Date.now()) { token = cached.t; resolveName(); return; }
 
   var hint = cacheGet("capishHint") || "";
   centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account to load the worksheet.</p>" +
@@ -90,13 +90,11 @@ function boot() {
         .then(function (r) { return r.json(); })
         .then(function (u) { if (u.email) cacheSet("capishHint", u.email); })
         .catch(function () {});
-      start();
+      resolveName();
     }
   });
   document.getElementById("signin").onclick = function () { tc.requestAccessToken(); };
 }
-
-function start() { if (fileId) { loadFile(); } else { resolveName(); } }
 
 // Name-based entry: find the worksheet in the Ledger by its exact file
 // name. Not found + the link carries data → materialize it (create the
@@ -187,7 +185,7 @@ function createFile(src) {
     metaPart + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" +
     src + "\r\n--" + boundary + "--";
   return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart" +
-               "&supportsAllDrives=true&fields=id,name,modifiedTime,parents",
+               "&supportsAllDrives=true&fields=id,name,modifiedTime",
                { method: "POST",
                  headers: { Authorization: "Bearer " + token,
                             "Content-Type": "multipart/related; boundary=" + boundary },
@@ -307,7 +305,7 @@ function drainQueue() {
 
 function patchFile(src) {
   return fetch("https://www.googleapis.com/upload/drive/v3/files/" + encodeURIComponent(fileId) +
-        "?uploadType=media&supportsAllDrives=true&fields=id,name,modifiedTime,parents",
+        "?uploadType=media&supportsAllDrives=true&fields=id,name,modifiedTime",
         { method: "PATCH",
           headers: { Authorization: "Bearer " + token, "Content-Type": "text/html" },
           body: src })
@@ -368,21 +366,16 @@ var IDX_COLS = ["base_name", "drive_file_id", "track", "module", "kind", "topic"
 function groupOf(baseName) { return String(baseName).replace(/__r\d+$/, ""); }
 
 function updateIndexRow(meta, ws, status) {
-  var folder = meta.parents && meta.parents[0];
-  var lookup = folder ? Promise.resolve(folder)
-    : api("files/" + encodeURIComponent(fileId) + "?fields=parents")
-        .then(function (r) { return r.json(); })
-        .then(function (f) { return f.parents && f.parents[0]; });
-  return lookup.then(function (parent) {
-    if (!parent) throw new Error("worksheet folder not found");
-    // snapshots live in the "_indexes" subfolder (fall back to the
-    // worksheet folder itself for pre-subfolder ledgers)
-    var fq = encodeURIComponent("'" + parent + "' in parents and name='_indexes' and " +
-      "mimeType='application/vnd.google-apps.folder' and trashed=false");
-    return api("files?q=" + fq + "&pageSize=1&fields=files(id)")
-      .then(function (r) { return r.json(); })
-      .then(function (d) { return (d.files && d.files[0] && d.files[0].id) || parent; });
-  }).then(function (idxFolder) {
+  // snapshots live in the Ledger's "_indexes" subfolder
+  var fq = encodeURIComponent("'" + LEDGER + "' in parents and name='_indexes' and " +
+    "mimeType='application/vnd.google-apps.folder' and trashed=false");
+  return api("files?q=" + fq + "&pageSize=1&fields=files(id)")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var f = d.files && d.files[0];
+      if (!f) throw new Error("shared index folder not found");
+      return f.id;
+    }).then(function (idxFolder) {
     var q = encodeURIComponent("'" + idxFolder + "' in parents and name contains '_INDEX' and trashed=false");
     return api("files?q=" + q + "&orderBy=modifiedTime desc&pageSize=1&fields=files(id,name)")
       .then(function (r) { return r.json(); })
