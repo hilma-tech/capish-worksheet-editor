@@ -154,6 +154,17 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
 .cp-modal { background: #fff; border-radius: 12px; padding: 26px 30px; max-width: 480px;
   box-shadow: 0 4px 20px var(--shadow-color); line-height: 1.6; }
 .cp-passage[contenteditable="true"] { background: #fffdf5; }
+.cp-pnum { font-family: Georgia, "Times New Roman", serif; font-size: 1.35rem; font-weight: 700;
+  color: var(--primary-dark, #2f5d8a); letter-spacing: 0.06em; margin-right: 10px; vertical-align: baseline; }
+.cp-option .onum { font-family: Georgia, "Times New Roman", serif; color: var(--gray, #6b6b6b);
+  font-size: 0.95rem; margin-right: 6px; min-width: 1.9em; display: inline-block; text-align: right; }
+.cp-lang { margin: 4px 0 0 0; padding-left: 26px; }
+.cp-lang > li { margin-bottom: 14px; line-height: 1.55; }
+.cp-lang > li::marker { font-family: Georgia, "Times New Roman", serif; color: var(--primary-dark, #2f5d8a); font-weight: 700; }
+.cp-langterm { display: block; direction: rtl; unicode-bidi: isolate; color: #7a4b8a;
+  font-size: 0.95rem; margin-top: 2px; }
+.cp-langex { font-family: Georgia, "Times New Roman", serif; color: var(--primary-dark, #2f5d8a); margin: 3px 0 2px; }
+.cp-langnote { color: var(--gray, #6b6b6b); font-size: 0.92rem; }
 </style>
 <script type="application/json" id="worksheet-data">
 {
@@ -294,6 +305,10 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
       return '<a class="vhit ' + e.st + '"' + idattr + ' href="#vw-' + e.i + '">' + m + "</a>";
     });
   }
+  function roman(n) {
+    var t = ["","I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"];
+    return t[n] || String(n);
+  }
   function paras() {
     return ((ws.text && ws.text.body) || "").split(/\n\s*\n/).filter(function (p) { return p.trim(); });
   }
@@ -303,7 +318,9 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
       + ' <span class="cp-points">('+(q.points||"")+" pts · "+esc(q.type||"")
       + (q.select_n?" · choose "+q.select_n:"")+")</span></div>";
     (q.options||[]).forEach(function(o,oi){
-      qh += '<div class="cp-option"><span class="box"></span>'+ed("questions."+qi+".options."+oi+".text", o.text)+"</div>";});
+      qh += '<div class="cp-option"><span class="box"></span><span class="onum">'
+         + roman(oi+1).toLowerCase()+')</span>'
+         + ed("questions."+qi+".options."+oi+".text", o.text)+"</div>";});
     if (!(q.options||[]).length && ["open","sentence-completion","writing","pre-writing"].indexOf(q.type)>=0) {
       var n=q.answer_line_count||3; for(var i=0;i<n;i++) qh += '<div class="cp-lines"></div>';
     }
@@ -337,7 +354,8 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
         // lesson layout: read a little, answer a little
         var seen = {};
         paras().forEach(function(p, i){
-          h += '<div class="cp-passage cp-para">' + hlBody(p, seen) + "</div>";
+          h += '<div class="cp-passage cp-para"><span class="cp-pnum">' + roman(i+1)
+             + '</span>' + hlBody(p, seen) + "</div>";
           (anchored[i+1]||[]).forEach(function(q){
             h += '<div class="cp-inline-q">' + qBlock(q, ws.questions.indexOf(q)) + "</div>";
           });
@@ -387,16 +405,39 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
     }
     var tail = (ws.questions||[]).filter(function(q){ return editing || !q.after_paragraph || !hasAnchors; });
     if (tail.length) {
-      h += '<div class="cp-card"><h2>Questions</h2>' + tail.map(function(q){
+      var allWriting = tail.every(function(q){ return ["writing","pre-writing"].indexOf(q.type) >= 0; });
+      h += '<div class="cp-card"><h2>' + (allWriting
+             ? "Writing in Context <span class=\"cp-points\">(use the text you have just read)</span>"
+             : "Questions") + '</h2>' + tail.map(function(q){
         return qBlock(q, ws.questions.indexOf(q)) + '<hr class="cp-hr">';}).join("") + "</div>";
     }
+    var fs = ws.focus_structures || [];
+    if (fs.length) {
+      h += '<div class="cp-card"><h2>Language in This Text <span class="cp-points">(structures to notice)</span></h2><ol class="cp-lang">'
+        + fs.map(function(f, fi){
+            var ex = (f.instances||[]).map(function(x){ return "“"+esc(x)+"”"; }).join(" · ");
+            var tr = [];
+            if (f.term_he) tr.push("<bdi>"+esc(f.term_he)+"</bdi>");
+            if (f.term_ar) tr.push("<bdi>"+esc(f.term_ar)+"</bdi>");
+            return "<li>" + ed("focus_structures."+fi+".student_label", f.student_label || f.category || "", "b")
+              + (tr.length ? '<span class="cp-langterm">'+tr.join(" · ")+"</span>" : "")
+              + (ex ? '<div class="cp-langex">'+ex+"</div>" : "")
+              + (f.notice ? '<div class="cp-langnote">'+ed("focus_structures."+fi+".notice", f.notice)+"</div>" : "")
+              + "</li>";}).join("")
+        + "</ol></div>";
+    }
+    // focus_structure_near_misses is deliberately NOT rendered: those notes
+    // are teacher-only and would prime students to hunt for forms that are
+    // not in the text. They travel in the JSON and surface in chat.
     var keyed = (ws.questions||[]).filter(function(q){return q.definitive||q.rubric_ref;});
     if (keyed.length) {
       h += '<div class="cp-card cp-key"><h2>Teacher Answer Key</h2>' + keyed.map(function(q){
         var qi = ws.questions.indexOf(q);
         var body = "";
         var correct = (q.options||[]).map(function(o,oi){return o.is_correct?
-          '<div class="cp-option correct"><span class="check">&#10003;</span>'+ed("questions."+qi+".options."+oi+".text", o.text)+"</div>":"";}).join("");
+          '<div class="cp-option correct"><span class="check">&#10003;</span><span class="onum">'
+          + roman(oi+1).toLowerCase()+')</span>'
+          + ed("questions."+qi+".options."+oi+".text", o.text)+"</div>":"";}).join("");
         if (correct) body = correct;
         else if (q.answer_key) body = '<div class="cp-option correct"><span class="check">&#10003;</span>'+ed("questions."+qi+".answer_key", q.answer_key)+"</div>";
         else body = '<div class="cp-rubric">Rubric: '+esc(q.rubric_ref||"")+"</div>";
