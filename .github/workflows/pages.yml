@@ -1,0 +1,36 @@
+# Workflow-based Pages deploy, replacing the legacy branch pipeline.
+# Why: 2026-08-06 — four consecutive legacy deploys failed at the
+# pipeline's FIXED 10-minute polling timeout while the Pages service was
+# merely slow (a successful deploy that morning took ~7m). This workflow
+# uses the same deploy action but with a 30-minute timeout we control.
+name: Deploy Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 1800000
