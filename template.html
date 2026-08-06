@@ -165,6 +165,9 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
   font-size: 0.95rem; margin-top: 2px; }
 .cp-langex { font-family: Georgia, "Times New Roman", serif; color: var(--primary-dark, #2f5d8a); margin: 3px 0 2px; }
 .cp-langnote { color: var(--gray, #6b6b6b); font-size: 0.92rem; }
+.cp-openlabel { font-family: Georgia, "Times New Roman", serif; font-size: 0.78rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.14em; color: var(--primary-dark, #2f5d8a);
+  border-bottom: 1px solid var(--bright-gray, #d9dee4); padding-bottom: 6px; margin-bottom: 10px; }
 </style>
 <script type="application/json" id="worksheet-data">
 {
@@ -344,8 +347,12 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
       + (ser ? chip("Lesson "+ser.number+" of "+ser.of) + chip(ser.theme) : chip(ws.topic))
       + "</div></div><div class=\"cp-main\">";
     h += '<div id="cp-soft-warn" class="cp-card" style="display:none;color:#ba4941;font-weight:600"></div>';
-    if (ws.opening_instruction || editing) {
-      h += '<div class="cp-card cp-opening">' + ed("opening_instruction", ws.opening_instruction||"", "div") + "</div>";
+    if (ws.opening_instruction || ws.opening_label || editing) {
+      // opening_label: exam-conditions banner on a bridge lesson (small
+      // uppercase serif over a hairline rule) — template-drawn, never body text
+      h += '<div class="cp-card cp-opening">'
+        + (ws.opening_label ? '<div class="cp-openlabel">' + esc(ws.opening_label) + '</div>' : '')
+        + ed("opening_instruction", ws.opening_instruction||"", "div") + "</div>";
     }
     if (ws.text && ws.text.body) {
       h += '<div class="cp-card"><h2>Reading Text <span class="cp-points">(<span id="cp-wc">'
@@ -405,11 +412,19 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
     }
     var tail = (ws.questions||[]).filter(function(q){ return editing || !q.after_paragraph || !hasAnchors; });
     if (tail.length) {
-      var allWriting = tail.every(function(q){ return ["writing","pre-writing"].indexOf(q.type) >= 0; });
-      h += '<div class="cp-card"><h2>' + (allWriting
-             ? "Writing in Context <span class=\"cp-points\">(use the text you have just read)</span>"
-             : "Questions") + '</h2>' + tail.map(function(q){
-        return qBlock(q, ws.questions.indexOf(q)) + '<hr class="cp-hr">';}).join("") + "</div>";
+      // a mixed trailing block (bridge lesson: unanchored reading items +
+      // the writing task) splits into two cards like the two parts of the
+      // paper; a pure block gets the single matching card
+      var isWr = function(q){ return ["writing","pre-writing"].indexOf(q.type) >= 0; };
+      var qCard = function(items, head){
+        return '<div class="cp-card"><h2>' + head + '</h2>' + items.map(function(q){
+          return qBlock(q, ws.questions.indexOf(q)) + '<hr class="cp-hr">';}).join("") + "</div>";
+      };
+      var tailR = tail.filter(function(q){ return !isWr(q); });
+      var tailW = tail.filter(isWr);
+      if (tailR.length) h += qCard(tailR, "Questions");
+      if (tailW.length) h += qCard(tailW,
+        "Writing in Context <span class=\"cp-points\">(use the text you have just read)</span>");
     }
     var fs = ws.focus_structures || [];
     if (fs.length) {
