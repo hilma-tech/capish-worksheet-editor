@@ -101,14 +101,42 @@ function boot() {
 // file and register it in the shared index). Not found + no data → say so
 // honestly. Duplicated names (rare failure debris) resolve to the newest
 // file; the admin's janitor reconciles the rest.
-function resolveName() {
-  setStatus("finding the worksheet…");
-  var q = encodeURIComponent("'" + LEDGER + "' in parents and name='" +
-    wsName.replace(/\\/g, "").replace(/'/g, "\\'") + "' and trashed=false");
-  api("files?q=" + q + "&orderBy=modifiedTime desc&pageSize=2&fields=files(id,name,modifiedTime)")
+// Worksheets live in stage/module subfolders (v0.14.0), so the name
+// search is tree-wide: query by name alone, then confirm each candidate
+// actually sits under the Ledger by walking its parent chain (files sit
+// at most a few levels deep; 4 is headroom).
+function underLedger(id, depth) {
+  if (id === LEDGER) return Promise.resolve(true);
+  if (!id || depth <= 0) return Promise.resolve(false);
+  return api("files/" + encodeURIComponent(id) + "?fields=parents")
     .then(function (r) { return r.json(); })
     .then(function (d) {
-      var f = (d.files || [])[0];
+      var ps = d.parents || [];
+      if (!ps.length) return false;
+      if (ps.indexOf(LEDGER) >= 0) return true;
+      return underLedger(ps[0], depth - 1);
+    });
+}
+
+function resolveName() {
+  setStatus("finding the worksheet…");
+  var q = encodeURIComponent("name='" +
+    wsName.replace(/\\/g, "").replace(/'/g, "\\'") + "' and trashed=false");
+  api("files?q=" + q + "&orderBy=modifiedTime desc&pageSize=5&fields=files(id,name,modifiedTime,parents)")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var files = d.files || [];
+      // check candidates newest-first, sequentially, stop at the first in-Ledger hit
+      function pick(i) {
+        if (i >= files.length) return Promise.resolve(null);
+        var pid = (files[i].parents || [])[0];
+        return underLedger(pid, 4).then(function (ok) {
+          return ok ? files[i] : pick(i + 1);
+        });
+      }
+      return pick(0);
+    })
+    .then(function (f) {
       if (f) { fileId = f.id; loadFile(); return; }
       if (fragData) { createFromData(); return; }
       centerMsg("<h3>Not in the shared folder yet</h3><p>This worksheet has not been saved " +
@@ -160,7 +188,7 @@ function createFromData() {
       .split("__CAPISH_TITLE__").join(escHtml(ws.title || "Worksheet"))
       .split("__CAPISH_FNAME__").join(escHtml(wsName))
       .split("__CAPISH_EDITURL__").join(escHtml(selfUrl));
-    return createFile(src).then(function (meta) {
+    return createFile(src, ws).then(function (meta) {
       fileId = meta.id; fileText = src;
       // the shared index is how every other session discovers this file —
       // but a failed row must not block the teacher from editing NOW
@@ -178,23 +206,48 @@ function createFromData() {
   });
 }
 
-function createFile(src) {
-  var metaPart = JSON.stringify({ name: wsName, parents: [LEDGER], mimeType: "text/html" });
-  var boundary = "capish" + Math.random().toString(36).slice(2);
-  var payload = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
-    metaPart + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" +
-    src + "\r\n--" + boundary + "--";
-  return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart" +
-               "&supportsAllDrives=true&fields=id,name,modifiedTime",
-               { method: "POST",
-                 headers: { Authorization: "Bearer " + token,
-                            "Content-Type": "multipart/related; boundary=" + boundary },
-                 body: payload })
-    .then(function (r) {
-      if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
-      if (!r.ok) throw new Error("Drive create failed (" + r.status + ")");
-      return r.json();
+// find-or-create one folder under parentId; returns its id
+function ensureFolder(parentId, name) {
+  var q = encodeURIComponent("'" + parentId + "' in parents and name='" +
+    name.replace(/'/g, "\\'") + "' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+  return api("files?q=" + q + "&pageSize=1&fields=files(id)")
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      var f = d.files && d.files[0];
+      if (f) return f.id;
+      return api("files?supportsAllDrives=true&fields=id", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name, parents: [parentId],
+                               mimeType: "application/vnd.google-apps.folder" })
+      }).then(function (r) { return r.json(); }).then(function (d2) { return d2.id; });
     });
+}
+
+function createFile(src, ws) {
+  // resolve the stage/module folder chain from the worksheet's own position
+  var chain = ledgerPathFor(ws);
+  var parentP = chain.reduce(function (p, name) {
+    return p.then(function (pid) { return ensureFolder(pid, name); });
+  }, Promise.resolve(LEDGER));
+  return parentP.then(function (parentId) {
+    var metaPart = JSON.stringify({ name: wsName, parents: [parentId], mimeType: "text/html" });
+    var boundary = "capish" + Math.random().toString(36).slice(2);
+    var payload = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" +
+      metaPart + "\r\n--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" +
+      src + "\r\n--" + boundary + "--";
+    return fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart" +
+                 "&supportsAllDrives=true&fields=id,name,modifiedTime",
+                 { method: "POST",
+                   headers: { Authorization: "Bearer " + token,
+                              "Content-Type": "multipart/related; boundary=" + boundary },
+                   body: payload })
+      .then(function (r) {
+        if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
+        if (!r.ok) throw new Error("Drive create failed (" + r.status + ")");
+        return r.json();
+      });
+  });
 }
 
 // ---- mid-session token expiry: Google access tokens last ~1h but editing
@@ -346,10 +399,13 @@ function approveFlow(src) {
     });
 }
 
-function api(path) {
+function api(path, opts) {
+  opts = opts || {};
+  var headers = opts.headers || {};
+  headers.Authorization = "Bearer " + token;
   return fetch("https://www.googleapis.com/drive/v3/" + path +
                (path.indexOf("?") >= 0 ? "&" : "?") + "supportsAllDrives=true&includeItemsFromAllDrives=true",
-               { headers: { Authorization: "Bearer " + token } })
+               { method: opts.method || "GET", headers: headers, body: opts.body })
     .then(function (r) {
       if (r.status === 401) { var e = new Error("session expired"); e.expired = true; throw e; }
       if (!r.ok) throw new Error("Drive request failed (" + r.status + ")");
@@ -358,7 +414,21 @@ function api(path) {
 }
 
 var IDX_COLS = ["base_name", "drive_file_id", "track", "module", "kind", "topic",
-                "review_status", "modified_utc", "model", "current"];
+                "review_status", "modified_utc", "model", "current", "path"];
+
+// Ledger subfolder for a worksheet, derived from its own position block —
+// the file says where it belongs, no convention to remember (v0.14.0).
+// Non-high stages keep files at their stage folder root until those
+// curricula land.
+function ledgerPathFor(ws) {
+  var pos = (ws && ws.position) || {};
+  var stage = pos.stage || "high";
+  if (stage === "middle") return ["Middle School (7–9)"];
+  if (stage === "elementary") return ["Elementary (4–6)"];
+  var p = ["High School — Bagrut (10–12)"];
+  if (pos.module) p.push("Module " + pos.module);
+  return p;
+}
 
 // Revisions share one index row: "<base>__rN" belongs to the same
 // worksheet as "<base>", and the row is repointed at whichever file is
@@ -401,13 +471,14 @@ function updateIndexRow(meta, ws, status) {
             rows[i][6] = status; rows[i][7] = meta.modifiedTime;
             rows[i][8] = (ws.generation || {}).model || rows[i][8];
             rows[i][9] = "Y";
+            rows[i][10] = ledgerPathFor(ws).join("/");
             found = true;
           }
         }
         if (!found) {
           rows.push([base, fileId, pos.track || "?", pos.module || "?", ws.kind || "?",
                      ws.topic || ws.title || "", status, meta.modifiedTime,
-                     (ws.generation || {}).model || "?", "Y"]);
+                     (ws.generation || {}).model || "?", "Y", ledgerPathFor(ws).join("/")]);
         }
         return createIndexDoc(idxFolder, rows);
       });
