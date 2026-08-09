@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Capish Worksheet Editor</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✏️</text></svg>">
+<style>/* Capish design tokens — extracted 2026-07-29 from capish2/internal/ui/src/colors.ts
+   and client theme (MUI themeOptions + display-question.scss). */
+:root {
+  --primary-darker: #4c8092;
+  --primary-dark: #4196B4;
+  --primary: #6eb9cf;
+  --primary-bright: #b8e1ea;
+  --primary-brighter: #CFEAF2;
+  --secondary-dark: #af2c6a;
+  --secondary: #c83278;
+  --secondary-bright: #dfabc4;
+  --dark-gray: #383838;
+  --gray: #6e6e6e;
+  --new-mid-gray: #6c6c6c;
+  --light-gray: #d1d1d1;
+  --bright-gray: #efefef;
+  --near-white: #fafafa;
+  --light-background-gray: #F7F7F7;
+  --light-blue: #ecfbff;
+  --light-pink: #fff1f7;
+  --light-green: #e6faf1;
+  --green-text: #2b7e57;
+  --error-red: #ba4941;
+  --star-yellow: #fdc500;
+  --shadow-color: #00000029;
+}
+
+body { margin: 0; font-family: "Assistant", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--dark-gray); background: var(--light-background-gray); }
+#topbar { display:flex; align-items:center; gap:12px; padding:10px 18px; color:#fff;
+  background:linear-gradient(90deg,var(--primary),var(--primary-dark)); font-weight:700; }
+#topbar .status { font-weight:400; font-size:0.9rem; opacity:0.95; }
+#center { max-width:460px; margin:14vh auto; background:#fff; border-radius:12px;
+  padding:30px 34px; box-shadow:0 2px 10px #00000022; line-height:1.7; }
+.btn { border:0; border-radius:999px; padding:10px 22px; font-weight:700; cursor:pointer;
+  background:var(--primary); color:#fff; font-family:inherit; font-size:1rem;
+  text-decoration:none; display:inline-block; }
+.err { color:var(--error-red); font-weight:600; }
+
+.cp-header {
+  background: linear-gradient(90deg, var(--primary) 0%, var(--primary-dark) 100%);
+  color: #fff; padding: 20px 28px; border-radius: 0 0 14px 14px;
+  box-shadow: 0 2px 6px var(--shadow-color);
+}
+.cp-header h1 { margin: 0 0 6px; font-weight: 800; font-size: 1.5rem; }
+.cp-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.cp-chip { display: inline-block; padding: 2px 12px; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 700; background: #ffffff33; color: #fff; }
+.cp-chip.pink { background: var(--light-pink); color: var(--secondary); }
+.cp-chip.green { background: var(--light-green); color: var(--green-text); }
+.cp-chip.gray { background: var(--near-white); color: var(--new-mid-gray); }
+
+.cp-main { max-width: 820px; margin: 20px auto 60px; padding: 0 16px; }
+
+.cp-card { background: #fff; border-radius: 10px; box-shadow: 0 1px 4px var(--shadow-color);
+  padding: 22px 26px; margin-bottom: 18px; }
+.cp-card h2 { margin: 0 0 12px; font-size: 1.05rem; font-weight: 700; color: var(--primary-darker);
+  border-bottom: 1px solid var(--bright-gray); padding-bottom: 8px; }
+
+.cp-passage { line-height: 1.75; font-size: 1rem; white-space: pre-wrap; }
+.cp-gloss-list { margin-top: 14px; padding: 10px 14px; background: var(--light-blue); border-radius: 8px; font-size: 0.9rem; }
+
+.cp-vocab { display: flex; flex-wrap: wrap; gap: 8px; }
+.cp-word { padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; }
+.cp-word.new { background: var(--light-pink); color: var(--secondary); }
+.cp-word.reused { background: var(--near-white); color: var(--new-mid-gray); border: 1px solid var(--light-gray); }
+
+.cp-question { margin-bottom: 6px; }
+.cp-qtitle { font-weight: 700; margin: 14px 0 8px; }
+.cp-qtitle .qnum { display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 50%; background: var(--primary);
+  color: #fff; font-size: 0.85rem; margin-inline-end: 8px; }
+.cp-points { color: var(--gray); font-weight: 400; font-size: 0.85rem; }
+.cp-option { border: 1px solid var(--primary-darker); border-radius: 5px;
+  padding: 9px 12px; margin: 7px 0; display: flex; align-items: center; gap: 10px; background: #fff; }
+.cp-option .box { width: 16px; height: 16px; border: 2px solid var(--primary-darker); border-radius: 4px; flex: none; }
+.cp-lines { border-bottom: 1px solid var(--light-gray); height: 1.7em; }
+.cp-hr { margin: 18px 0; background: #d6d6d6; height: 1px; border: 0; }
+
+.cp-key { background: var(--light-green); }
+.cp-key h2 { color: var(--green-text); border-color: #cdeeda; }
+.cp-key .cp-option.correct { border-color: var(--green-text); background: #fff; }
+.cp-key .check { color: var(--green-text); font-weight: 800; }
+.cp-rubric { font-size: 0.9rem; color: var(--gray); }
+
+.cp-validation { font-size: 0.85rem; color: var(--gray); }
+.cp-validation .ok { color: var(--green-text); font-weight: 700; }
+.cp-validation .bad { color: var(--error-red); font-weight: 700; }
+
+.cp-footer { text-align: center; color: var(--gray); font-size: 0.8rem; margin-top: 30px; }
+
+.cp-band { font-size: 0.68rem; font-weight: 700; opacity: 0.75;
+  background: #ffffffaa; border-radius: 6px; padding: 0 5px; margin-inline-start: 4px;
+  border: 1px solid var(--light-gray); color: var(--new-mid-gray); }
+
+html { scroll-behavior: smooth; }
+a.vhit { text-decoration: none; color: inherit; }
+a.vhit.new { color: var(--secondary); border-bottom: 2px solid var(--secondary-bright); font-weight: 600; }
+a.vhit.reused { border-bottom: 2px dotted var(--primary); }
+.cp-word .cp-wlink { text-decoration: none; color: inherit; }
+.cp-word .cp-glossline { display: block; font-size: 0.78rem; font-weight: 400; color: var(--gray); margin-top: 1px; }
+:target, .cp-flash { animation: cp-flash 1.2s ease-out; }
+.cp-opening { font-weight: 700; font-size: 1.05rem; border-inline-start: 4px solid var(--secondary-bright); }
+.cp-para { margin-bottom: 12px; }
+.cp-inline-q { border-inline-start: 4px solid var(--primary); background: #fafdfe;
+  padding: 10px 16px; margin: 14px 0 18px; border-radius: 8px; }
+/* edit mode: every editable field is visibly marked, so the teacher always
+   knows whether typing will change the worksheet. The passage is NEVER an
+   editable field here — it belongs to the Google Doc. */
+.cp-editing .cp-ed { outline: 2px dashed var(--primary); outline-offset: 3px;
+  border-radius: 4px; background: #fffdf2; cursor: text; color: #383838; }
+.cp-editing .cp-ed:focus { outline-style: solid; background: #fff; }
+.cp-editing .cp-ed:empty { min-width: 240px; min-height: 1.2em; display: inline-block; }
+.cp-editing .cp-opening .cp-ed:empty::before {
+  content: "Opening line (optional) — one bold sentence shown before the text. Click to write it.";
+  color: #999; font-weight: 400; font-size: 0.95rem; }
+#cp-editmode.cp-active { background: var(--star-yellow); color: #333; }
+@keyframes cp-flash { 0% { background: var(--star-yellow); } 100% { background: transparent; } }
+
+.cp-bar { position: sticky; top: 0; z-index: 50; display: flex; gap: 12px; align-items: center;
+  justify-content: flex-end; padding: 8px 16px; background: #ffffffee; border-bottom: 1px solid var(--bright-gray); }
+.cp-btn { border: 0; border-radius: 999px; padding: 8px 18px; font-weight: 700; cursor: pointer;
+  background: var(--primary); color: #fff; font-family: inherit; font-size: 0.9rem;
+  text-decoration: none; display: inline-block; }
+.cp-btn.cp-done { background: var(--green-text); }
+.cp-hint { color: var(--gray); font-size: 0.85rem; }
+.cp-ed:focus { outline: 2px dashed var(--primary-dark); outline-offset: 2px; border-radius: 3px; }
+#cp-overlay { display: none; position: fixed; inset: 0; background: #00000066; z-index: 100;
+  align-items: center; justify-content: center; }
+.cp-modal { background: #fff; border-radius: 12px; padding: 26px 30px; max-width: 480px;
+  box-shadow: 0 4px 20px var(--shadow-color); line-height: 1.6; }
+.cp-pnum { font-family: Georgia, "Times New Roman", serif; font-size: 1.35rem; font-weight: 700;
+  color: var(--primary-dark, #2f5d8a); letter-spacing: 0.06em; margin-right: 10px; vertical-align: baseline; }
+.cp-option .onum { font-family: Georgia, "Times New Roman", serif; color: var(--gray, #6b6b6b);
+  font-size: 0.95rem; margin-right: 6px; min-width: 1.9em; display: inline-block; text-align: right; }
+.cp-lang { margin: 4px 0 0 0; padding-left: 26px; }
+.cp-lang > li { margin-bottom: 14px; line-height: 1.55; }
+.cp-lang > li::marker { font-family: Georgia, "Times New Roman", serif; color: var(--primary-dark, #2f5d8a); font-weight: 700; }
+.cp-langterm { display: block; direction: rtl; unicode-bidi: isolate; color: #7a4b8a;
+  font-size: 0.95rem; margin-top: 2px; }
+.cp-langex { font-family: Georgia, "Times New Roman", serif; color: var(--primary-dark, #2f5d8a); margin: 3px 0 2px; }
+.cp-langnote { color: var(--gray, #6b6b6b); font-size: 0.92rem; }
+.cp-openlabel { font-family: Georgia, "Times New Roman", serif; font-size: 0.78rem; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.14em; color: var(--primary-dark, #2f5d8a);
+  border-bottom: 1px solid var(--bright-gray, #d9dee4); padding-bottom: 6px; margin-bottom: 10px; }
+
+/* v0.15 additions: banners + read-only passage affordances */
+.cp-banner { border-radius: 10px; padding: 12px 18px; margin-bottom: 14px; font-weight: 600;
+  box-shadow: 0 1px 4px var(--shadow-color); line-height: 1.5; }
+.cp-banner.warn { background: #fff8e6; color: #7a5a00; border: 1px solid #f0dfa8; }
+.cp-banner.bad { background: #fdecea; color: var(--error-red); border: 1px solid #f3c2bd; }
+.cp-banner .cp-btn { margin-inline-start: 10px; padding: 4px 14px; font-size: 0.85rem; }
+.cp-docbtn { float: inline-end; font-size: 0.8rem; padding: 4px 14px; margin-top: -4px; }
+#cp-valreport { color: var(--error-red); font-weight: 600; }
+#cp-valreport .cp-valwarns { color: var(--gray); font-weight: 400; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="topbar">✏️ Capish Worksheet Editor <span class="status" id="status"></span></div>
+<div id="main"><div id="center">Loading…</div></div>
+<script>
+"use strict";
+// v0.15: this page is a pure REST client of the content server, per the
+// frozen worksheet CRUD contract (07-worksheet-crud-contract.md v0.2).
+// No Google APIs, no Drive plumbing — the server owns Drive, validation,
+// version tokens and folder placement. Passage text belongs to the Google
+// Doc and is shown READ-ONLY here.
+var qs = new URLSearchParams(location.search);
+// BASE is the service base path (§2 of the contract). ?api=... overrides it
+// for development against a local stub.
+var BASE = qs.get("api") || "/api/agents/publisher";
+// Placeholder — the real login path is server-side work; keep it one constant.
+var LOGIN_PATH = "/auth/login";
+var WS_ID = qs.get("id") || "";
+
+// ---- worksheet state (from the last GET / last successful write) ----
+var ws = null;          // the sidecar (never contains text.body)
+var passage = null;     // { doc_file_id, body, live_hash, in_sync, doc_missing }
+var version = null;     // { sidecar_token, doc_token } — opaque, echoed on writes
+var links = {};         // { editor_url, doc_url }
+var meta = {};          // { folder_path, modified_time, status }
+var serverStatus = "draft";  // the STORED review.status; update never changes it
+
+// ---- editing state ----
+var editing = false, dirty = false, saving = false, saveTimer = null;
+var pendingEdits = {};  // path -> latest value; replayed on STALE_VERSION merges
+var staleNotice = false, valReport = null, authNeeded = false;
+var saveMsg = "";
+
+// exposed for the local stub + e2e tests; not part of any contract
+window.__capishState = {
+  get ws() { return ws; }, get version() { return version; },
+  get dirty() { return dirty; }, get pendingEdits() { return pendingEdits; }
+};
+
+function setStatus(t, isErr) {
+  var s = document.getElementById("status");
+  s.textContent = t; s.style.color = isErr ? "#ffe0dd" : "";
+}
+function centerMsg(html) {
+  document.getElementById("main").innerHTML = '<div id="center">' + html + "</div>";
+}
+function esc(s) {
+  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function loginUrl() {
+  return BASE + LOGIN_PATH + "?next=" + encodeURIComponent(location.href);
+}
+function wsPath() { return BASE + "/ws/" + encodeURIComponent(WS_ID); }
+
+// ---- network ----
+function csrfToken() {
+  // double-submit: echo the server's 'csrf' cookie on every write, when present
+  var m = document.cookie.match(/(?:^|;\s*)csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+function apiWrite(method, path, body, extraHeaders) {
+  var headers = { "Content-Type": "application/json" };
+  var tok = csrfToken();
+  if (tok) headers["X-CSRF-Token"] = tok;
+  var k; for (k in (extraHeaders || {})) headers[k] = extraHeaders[k];
+  return fetch(path, { method: method, headers: headers,
+                       credentials: "include", body: JSON.stringify(body) });
+}
+function readError(r) {
+  return r.json().then(function (d) { return (d && d.error) || {}; },
+                       function () { return {}; });
+}
+function statusOf(w) {
+  return (w.sidecar && w.sidecar.review && w.sidecar.review.status) ||
+         (w.meta && w.meta.status) || "draft";
+}
+function adoptWorksheet(w) {
+  if (!w) return;
+  if (w.sidecar) ws = w.sidecar;
+  if (w.passage !== undefined) passage = w.passage;
+  if (w.version) version = w.version;
+  if (w.links) links = w.links;
+  if (w.meta) meta = w.meta;
+  serverStatus = statusOf(w);
+}
+function worksheetFromDetails(d) {
+  // STALE_VERSION details carry the current Worksheet (§6); be tolerant of
+  // it arriving directly or wrapped
+  if (!d) return null;
+  if (d.sidecar && d.version) return d;
+  if (d.current && d.current.sidecar) return d.current;
+  if (d.worksheet && d.worksheet.sidecar) return d.worksheet;
+  return null;
+}
+
+// ---- edits: every field change is journaled so it can be replayed on top
+// of a fresh server copy after a version conflict ----
+function byPath(obj, path) {
+  var parts = path.split("."); var last = parts.pop(); var cur = obj;
+  parts.forEach(function (p) { cur = cur[isNaN(p) ? p : +p]; });
+  return { parent: cur, key: isNaN(last) ? last : +last };
+}
+function setPath(path, val) {
+  try {
+    var r = byPath(ws, path);
+    if (r.parent == null) return false;
+    r.parent[r.key] = val;
+    return true;
+  } catch (e) { return false; }
+}
+function noteEdit(path, val) {
+  setPath(path, val);
+  pendingEdits[path] = val;
+  dirty = true;
+  scheduleSave();
+}
+function applyPendingEdits() {
+  Object.keys(pendingEdits).forEach(function (p) { setPath(p, pendingEdits[p]); });
+}
+
+// ---- save: PUT {sidecar} conditional on If-Match = JSON of the version
+// from the last GET. review.status is ALWAYS forced back to the stored
+// status — status moves only through the /status front door (§2). ----
+function scheduleSave() {
+  setSaveState("Saving…");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(function () { doSave(0); }, 900);
+}
+function flushSave() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (dirty && !saving) return doSave(0);
+  return Promise.resolve();
+}
+function doSave(attempt) {
+  if (saving || !ws) return Promise.resolve();
+  saving = true;
+  setSaveState("Saving…");
+  var flight = pendingEdits; pendingEdits = {}; dirty = false;
+  var out = JSON.parse(JSON.stringify(ws));
+  out.review = out.review || {};
+  out.review.status = serverStatus;          // never a status change via update
+  if (out.text) delete out.text.body;        // sidecar is stored without the body
+  return apiWrite("PUT", wsPath(), { sidecar: out },
+                  { "If-Match": JSON.stringify(version) })
+    .then(function (r) {
+      if (r.ok) {
+        return r.json().then(function (w) {
+          saving = false;
+          // adopt fresh tokens + server-recomputed passage/meta; the local
+          // sidecar already reflects what we sent (plus any newer typing)
+          if (w.version) version = w.version;
+          if (w.passage !== undefined) passage = w.passage;
+          if (w.links) links = w.links;
+          if (w.meta) meta = w.meta;
+          serverStatus = statusOf(w);
+          valReport = null; staleNotice = false; authNeeded = false;
+          if (dirty) { scheduleSave(); } else { setSaveState("All changes saved ✓"); }
+          if (attempt > 0) { render(); }     // content merged under us — show it
+          else { renderBanners(); }
+          return !dirty;
+        });
+      }
+      return readError(r).then(function (e) {
+        saving = false;
+        if (e.code === "STALE_VERSION") {
+          // someone else saved: take the current Worksheet from details,
+          // re-apply the teacher's pending edits on top, retry once
+          var current = worksheetFromDetails(e.details);
+          var merged = Object.assign({}, flight, pendingEdits);
+          adoptWorksheet(current);
+          pendingEdits = merged;
+          applyPendingEdits();
+          dirty = true;
+          if (attempt === 0 && current) return doSave(1);
+          staleNotice = true;
+          render();
+          setSaveState("⚠ Someone else saved — reloaded latest, please re-check");
+          return false;
+        }
+        if (e.code === "VALIDATION_FAILED" || e.code === "DOC_CONTRACT_VIOLATION") {
+          // nothing was written; keep the teacher's edits in the form and
+          // show the report in the validation-display style
+          valReport = e.details && (e.details.failures || e.details.warnings)
+            ? e.details
+            : { ok: false, failures: [{ message: e.message || "The server refused the save." }], warnings: [] };
+          pendingEdits = Object.assign({}, flight, pendingEdits);
+          dirty = true;
+          renderBanners();
+          setSaveState("⚠ Not saved — fix the issues flagged above", true);
+          return false;
+        }
+        if (r.status === 401) {
+          pendingEdits = Object.assign({}, flight, pendingEdits);
+          dirty = true; authNeeded = true;
+          renderBanners();
+          setSaveState("⚠ Signed out — sign in again to keep saving", true);
+          return false;
+        }
+        pendingEdits = Object.assign({}, flight, pendingEdits);
+        dirty = true;
+        setSaveState("⚠ Could not save — " + (e.message || ("server error " + r.status)), true);
+        return false;
+      });
+    })
+    .catch(function () {
+      saving = false;
+      pendingEdits = Object.assign({}, flight, pendingEdits);
+      dirty = true;
+      setSaveState("⚠ Could not save — check your connection", true);
+      return false;
+    });
+}
+function setSaveState(t, isErr) {
+  saveMsg = t;
+  var st = document.getElementById("cp-savestate");
+  if (st) { st.textContent = t; st.style.color = isErr ? "var(--error-red)" : ""; }
+}
+
+// ---- approve: the one front door for status (§2 set_status). The server
+// re-validates against the live Doc and blesses its current state. ----
+function markDone() {
+  showModal("<h3>📤 Approving…</h3><p>Saving your changes and asking the server to " +
+            "re-check the worksheet against the Google Doc. One moment.</p>");
+  flushSave().then(function () {
+    if (dirty || valReport) {
+      showModal("<h3>⚠️ Not approved</h3><p>Your latest changes could not be saved" +
+        (valReport ? " — the server flagged issues (listed on the page). Fix them and approve again."
+                   : ". Check your connection and try again.") + "</p>" + closeBtn());
+      return;
+    }
+    return apiWrite("POST", wsPath() + "/status",
+                    { status: "approved", base_version: version })
+      .then(function (r) {
+        if (r.ok) {
+          return r.json().then(function (w) {
+            adoptWorksheet(w);   // blessed result: restamped hash, checked_by, tokens
+            render();
+            var by = (ws.review && ws.review.checked_by) ? " by " + esc(ws.review.checked_by) : "";
+            showModal("<h3>🎉 Approved!</h3><p>The worksheet is marked <b>approved</b>" + by +
+              ". The server re-checked it against the live Google Doc and blessed the " +
+              "current text. You are done — you can close this tab.</p>" + closeBtn());
+          });
+        }
+        return readError(r).then(function (e) {
+          if (e.code === "DOC_MISSING") {
+            showModal("<h3>⚠️ The passage Doc is missing</h3><p>The Google Doc holding the " +
+              "reading text is gone or unreadable, and a worksheet cannot be approved " +
+              "without its Doc. Reopen the chat session to restore it, then approve " +
+              "again.</p>" + closeBtn());
+            return;
+          }
+          if (e.code === "VALIDATION_FAILED" || e.code === "DOC_CONTRACT_VIOLATION") {
+            valReport = e.details && (e.details.failures || e.details.warnings)
+              ? e.details
+              : { ok: false, failures: [{ message: e.message || "Validation failed." }], warnings: [] };
+            renderBanners();
+            showModal("<h3>⚠️ Not approved</h3><p>The worksheet did not pass the server's " +
+              "checks. The issues are listed on the page — fix them and approve again.</p>" + closeBtn());
+            return;
+          }
+          if (e.code === "STALE_VERSION") {
+            adoptWorksheet(worksheetFromDetails(e.details));
+            staleNotice = true;
+            render();
+            showModal("<h3>⚠️ Someone else saved first</h3><p>The worksheet changed since you " +
+              "loaded it. The latest version is now on the page — re-check it, then approve " +
+              "again.</p>" + closeBtn());
+            return;
+          }
+          if (r.status === 401) {
+            authNeeded = true; renderBanners();
+            showModal("<h3>⚠️ Signed out</h3><p>Your session expired. " +
+              '<a href="' + esc(loginUrl()) + '" target="_blank" rel="noopener">Sign in again</a>, ' +
+              "then approve once more.</p>" + closeBtn());
+            return;
+          }
+          showModal("<h3>⚠️ Not approved</h3><p>" + esc(e.message || ("Server error " + r.status)) +
+            "</p>" + closeBtn());
+        });
+      })
+      .catch(function () {
+        showModal("<h3>⚠️ Not approved</h3><p>Could not reach the server — check your " +
+          "connection and try again.</p>" + closeBtn());
+      });
+  });
+}
+
+// ---- modal ----
+function showModal(html) {
+  var ov = document.getElementById("cp-overlay");
+  if (!ov) return;
+  ov.innerHTML = '<div class="cp-modal">' + html + "</div>";
+  ov.style.display = "flex";
+}
+function closeBtn() {
+  return '<button class="cp-btn" onclick="document.getElementById(\'cp-overlay\').style.display=\'none\'">Close</button>';
+}
+
+// ---------- rendering (reused from the v0.14 template runtime) ----------
+function chip(t, cls) { return t ? '<span class="cp-chip ' + (cls || "") + '">' + esc(t) + "</span>" : ""; }
+var IRR = {"was":"be","were":"be","been":"be","am":"be","is":"be","are":"be","said":"say","began":"begin","begun":"begin","threw":"throw","thrown":"throw","went":"go","gone":"go","made":"make","took":"take","taken":"take","got":"get","gotten":"get","gave":"give","given":"give","found":"find","knew":"know","known":"know","thought":"think","came":"come","saw":"see","seen":"see","told":"tell","felt":"feel","left":"leave","kept":"keep","wrote":"write","written":"write","ran":"run","bought":"buy","brought":"bring","taught":"teach","caught":"catch","held":"hold","heard":"hear","met":"meet","paid":"pay","sat":"sit","stood":"stand","won":"win","lost":"lose","wore":"wear","worn":"wear","spoke":"speak","spoken":"speak","drove":"drive","driven":"drive","ate":"eat","eaten":"eat","drank":"drink","drunk":"drink","slept":"sleep","sent":"send","spent":"spend","built":"build","chose":"choose","chosen":"choose","fell":"fall","fallen":"fall","grew":"grow","grown":"grow","flew":"fly","flown":"fly","broke":"break","broken":"break","did":"do","done":"do","goes":"go","does":"do","had":"have","has":"have","children":"child","men":"man","women":"woman","feet":"foot","teeth":"tooth","better":"good","best":"good","worse":"bad","worst":"bad","understood":"understand","became":"become","forgot":"forget","forgotten":"forget","woke":"wake","woken":"wake","rose":"rise","risen":"rise","rode":"ride","ridden":"ride","swam":"swim","swum":"swim","sang":"sing","sung":"sing"};
+var REV_IRR = {};
+Object.keys(IRR).forEach(function (f) { (REV_IRR[IRR[f]] = REV_IRR[IRR[f]] || []).push(f); });
+function inflect(w) {
+  // plausible surface forms of a vocabulary lemma ("delay" -> delayed,
+  // delays, delaying...). Generating FROM the lemma keeps this safe:
+  // no stemmer overreach ("cared" never matches "car").
+  var out = [w].concat(REV_IRR[w] || []);
+  var y = /[^aeiou]y$/.test(w), e = /e$/.test(w);
+  var dbl = /[^aeiouwxy][aeiou][bdgklmnprt]$/.test(w) ? w + w.slice(-1) : null;
+  out.push(/(s|x|z|ch|sh)$/.test(w) ? w + "es" : y ? w.slice(0, -1) + "ies" : w + "s");
+  out.push(e ? w + "d" : y ? w.slice(0, -1) + "ied" : w + "ed");
+  if (dbl) out.push(dbl + "ed");
+  out.push(e ? w.slice(0, -1) + "ing" : w + "ing");
+  if (dbl) out.push(dbl + "ing");
+  out.push(y ? w.slice(0, -1) + "ier" : e ? w + "r" : w + "er");
+  out.push(y ? w.slice(0, -1) + "iest" : e ? w + "st" : w + "est");
+  return out;
+}
+function hlBody(text, seen) {
+  // wrap vocabulary occurrences (any inflected form) with anchors linking
+  // to the chips (and back); `seen` may be shared across calls so that
+  // first-occurrence ids stay unique when the text renders per-paragraph
+  seen = seen || {};
+  var map = {}, words = [];
+  ((ws && ws.vocabulary) || []).forEach(function (v, i) {
+    if (!v.word) return;
+    var entry = { i: i, st: v.status === "new" ? "new" : "reused" };
+    var parts = v.word.toLowerCase().split(/\s+/);
+    inflect(parts[0]).forEach(function (form) {
+      var full = [form].concat(parts.slice(1)).join(" ");
+      if (!(full in map)) {
+        map[full] = entry;
+        words.push(full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      }
+    });
+  });
+  var escd = esc(text);
+  if (!words.length) return escd;
+  words.sort(function (a, b) { return b.length - a.length; });
+  var re = new RegExp("\\b(" + words.join("|") + ")\\b", "gi");
+  return escd.replace(re, function (m) {
+    var e = map[m.toLowerCase()]; if (!e) return m;
+    var idattr = seen[e.i] ? "" : ' id="vt-' + e.i + '"'; seen[e.i] = 1;
+    return '<a class="vhit ' + e.st + '"' + idattr + ' href="#vw-' + e.i + '">' + m + "</a>";
+  });
+}
+function roman(n) {
+  var t = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+  return t[n] || String(n);
+}
+function paras() {
+  // wire form of passage.body: one paragraph per line (§1 of the contract)
+  return ((passage && passage.body) || "").split("\n")
+    .filter(function (p) { return p.trim(); });
+}
+function ed(path, text, tag, cls) {
+  tag = tag || "span";
+  return "<" + tag + ' class="cp-ed ' + (cls || "") + '" data-path="' + path + '">' + esc(text || "") + "</" + tag + ">";
+}
+function qBlock(q, qi) {
+  var qh = '<div class="cp-question"><div class="cp-qtitle"><span class="qnum">' + (q.n || "") + "</span>"
+    + ed("questions." + qi + ".prompt", q.prompt)
+    + ' <span class="cp-points">(' + (q.points || "") + " pts · " + esc(q.type || "")
+    + (q.select_n ? " · choose " + q.select_n : "") + ")</span></div>";
+  (q.options || []).forEach(function (o, oi) {
+    qh += '<div class="cp-option"><span class="box"></span><span class="onum">'
+      + roman(oi + 1).toLowerCase() + ')</span>'
+      + ed("questions." + qi + ".options." + oi + ".text", o.text) + "</div>";
+  });
+  if (!(q.options || []).length && ["open", "sentence-completion", "writing", "pre-writing"].indexOf(q.type) >= 0) {
+    var n = q.answer_line_count || 3; for (var i = 0; i < n; i++) qh += '<div class="cp-lines"></div>';
+  }
+  return qh + "</div>";
+}
+function bannersHtml() {
+  var b = "";
+  if (authNeeded) {
+    b += '<div class="cp-banner bad">Your sign-in expired. '
+      + '<a class="cp-btn" href="' + esc(loginUrl()) + '" target="_blank" rel="noopener">Sign in</a>'
+      + ' then <button class="cp-btn" id="cp-retry">Retry save</button></div>';
+  }
+  if (staleNotice) {
+    b += '<div class="cp-banner warn" id="cp-stale">⚠ Someone else saved — reloaded latest, '
+      + 'please re-check your changes before approving.</div>';
+  }
+  if (passage && passage.doc_missing) {
+    b += '<div class="cp-banner bad" id="cp-docmissing">⚠ The passage Doc is missing — reopen '
+      + 'the chat session to restore it. You can still edit the questions.</div>';
+  } else if (passage && passage.in_sync === false) {
+    b += '<div class="cp-banner warn" id="cp-insync">The Google Doc was edited after this '
+      + 'worksheet was last saved — the Doc is the source of truth.</div>';
+  }
+  if (valReport) {
+    var fl = (valReport.failures || []).map(function (f) {
+      return "&#9888; " + esc(f.message || f.code || "");
+    }).join("<br>");
+    var wl = (valReport.warnings || []).map(function (w) {
+      return "&#9651; " + esc(w.message || w.code || "");
+    }).join("<br>");
+    b += '<div class="cp-card" id="cp-valreport"><b>The server refused the save — nothing was '
+      + 'written:</b><br>' + (fl || "&#9888; validation failed")
+      + (wl ? '<div class="cp-valwarns">' + wl + "</div>" : "") + "</div>";
+  }
+  return b;
+}
+function renderBanners() {
+  var el = document.getElementById("cp-banners");
+  if (!el) return;
+  el.innerHTML = bannersHtml();
+  var retry = document.getElementById("cp-retry");
+  if (retry) retry.onclick = function () { authNeeded = false; renderBanners(); doSave(0); };
+}
+function render() {
+  var pos = ws.position || {}, gen = ws.generation || {}, ser = ws.series || null;
+  // anchored (interleaved) questions only apply in view mode; edit mode
+  // always lays the worksheet out flat
+  var anchored = {};
+  if (!editing) (ws.questions || []).forEach(function (q) {
+    if (q.after_paragraph) { (anchored[q.after_paragraph] = anchored[q.after_paragraph] || []).push(q); }
+  });
+  var hasAnchors = Object.keys(anchored).length > 0;
+  var h = '<div class="cp-bar" id="cp-bar"></div>';
+  h += '<div class="cp-header"><h1>' + ed("title", ws.title, "span") + "</h1><div class=\"cp-chips\">"
+    + chip("Module " + (pos.module || "")) + chip(pos.track) + chip(ws.kind) + chip(pos.cefr)
+    + (ser ? chip("Lesson " + ser.number + " of " + ser.of) + chip(ser.theme) : chip(ws.topic))
+    + chip(serverStatus, serverStatus === "approved" ? "green" : "gray")
+    + "</div></div><div class=\"cp-main\">";
+  h += '<div id="cp-banners">' + bannersHtml() + "</div>";
+  if (ws.opening_instruction || ws.opening_label || editing) {
+    h += '<div class="cp-card cp-opening">'
+      + (ws.opening_label ? '<div class="cp-openlabel">' + esc(ws.opening_label) + "</div>" : "")
+      + ed("opening_instruction", ws.opening_instruction || "", "div") + "</div>";
+  }
+  if (passage && !passage.doc_missing && passage.body) {
+    // READ-ONLY passage from passage.body — the Google Doc is where the
+    // text is edited (Doc wins; the server re-validates on save)
+    var docBtn = links.doc_url
+      ? '<a class="cp-btn cp-docbtn" href="' + esc(links.doc_url) + '" target="_blank" rel="noopener">Open in Google Docs</a>'
+      : "";
+    h += '<div class="cp-card"><h2>' + docBtn + 'Reading Text <span class="cp-points">('
+      + ((ws.text && ws.text.word_count) || "?")
+      + " words · read-only — edit the text in Google Docs)</span></h2>";
+    var seen = {};
+    if (hasAnchors) {
+      // lesson layout: read a little, answer a little
+      paras().forEach(function (p, i) {
+        h += '<div class="cp-passage cp-para"><span class="cp-pnum">' + roman(i + 1)
+          + "</span>" + hlBody(p, seen) + "</div>";
+        (anchored[i + 1] || []).forEach(function (q) {
+          h += '<div class="cp-inline-q">' + qBlock(q, ws.questions.indexOf(q)) + "</div>";
+        });
+      });
+    } else {
+      paras().forEach(function (p) {
+        h += '<div class="cp-passage cp-para">' + hlBody(p, seen) + "</div>";
+      });
+    }
+    var gl = (ws.text && ws.text.glossed_words) || [];
+    if (gl.length) h += '<div class="cp-gloss-list">&#128214; ' + gl.map(function (g) {
+      return "<b>" + esc(g.word || "") + "</b> — " + esc(g.gloss || ""); }).join(" · ") + "</div>";
+    h += "</div>";
+  }
+  if (ws.writing_task) {
+    var wt = ws.writing_task, tl = wt.target_length_words || {};
+    h += '<div class="cp-card"><h2>Writing Task — ' + esc(wt.essay_type || "") + " essay"
+      + (tl.min ? ' <span class="cp-points">(' + tl.min + "–" + tl.max + " words)</span>" : "") + "</h2>"
+      + ed("writing_task.prompt", wt.prompt, "div", "cp-passage")
+      + (wt.prompt_cues && wt.prompt_cues.length ? "<ul>" + wt.prompt_cues.map(function (c, i) {
+          return "<li>" + ed("writing_task.prompt_cues." + i, c) + "</li>"; }).join("") + "</ul>" : "")
+      + "</div>";
+  }
+  if (ws.literature) {
+    var lit = ws.literature;
+    h += '<div class="cp-card"><h2>Literature — ' + esc(lit.work_title || "") + "</h2><p>by "
+      + esc(lit.author || "") + " (" + esc(lit.work_type || "") + ")</p><div class=\"cp-vocab\">"
+      + (lit.literary_concepts || []).map(function (c) { return '<span class="cp-word reused">' + esc(c) + "</span>"; }).join("")
+      + "</div></div>";
+  }
+  if ((ws.vocabulary || []).length) {
+    h += '<div class="cp-card"><h2>Vocabulary <span class="cp-points">(pink = new · gray = already known · click a word to find it in the text)</span></h2><div class="cp-vocab">'
+      + ws.vocabulary.map(function (w, i) {
+          var band = [w.band, w.core].filter(Boolean).join(" ");
+          var gl = [];
+          if (w.gloss_he) gl.push("<bdi>" + esc(w.gloss_he) + "</bdi>");
+          if (w.gloss_ar) gl.push("<bdi>" + esc(w.gloss_ar) + "</bdi>");
+          return '<span class="cp-word ' + (w.status === "new" ? "new" : "reused") + '" id="vw-' + i + '">'
+            + '<a class="cp-wlink" href="#vt-' + i + '">' + esc(w.word || "") + "</a>"
+            + (band ? ' <span class="cp-band">' + esc(band) + "</span>" : "")
+            + (w.rec_prod ? ' <span class="cp-band">' + esc(w.rec_prod) + "</span>" : "")
+            + (gl.length ? '<span class="cp-glossline">' + gl.join(" · ") + "</span>" : "")
+            + "</span>"; }).join("")
+      + "</div></div>";
+  }
+  var tail = (ws.questions || []).filter(function (q) { return editing || !q.after_paragraph || !hasAnchors; });
+  if (tail.length) {
+    // a mixed trailing block (bridge lesson: unanchored reading items + the
+    // writing task) splits into two cards like the two parts of the paper
+    var isWr = function (q) { return ["writing", "pre-writing"].indexOf(q.type) >= 0; };
+    var qCard = function (items, head) {
+      return '<div class="cp-card"><h2>' + head + "</h2>" + items.map(function (q) {
+        return qBlock(q, ws.questions.indexOf(q)) + '<hr class="cp-hr">'; }).join("") + "</div>";
+    };
+    var tailR = tail.filter(function (q) { return !isWr(q); });
+    var tailW = tail.filter(isWr);
+    if (tailR.length) h += qCard(tailR, "Questions");
+    if (tailW.length) h += qCard(tailW,
+      "Writing in Context <span class=\"cp-points\">(use the text you have just read)</span>");
+  }
+  var fs = ws.focus_structures || [];
+  if (fs.length) {
+    h += '<div class="cp-card"><h2>Language in This Text <span class="cp-points">(structures to notice)</span></h2><ol class="cp-lang">'
+      + fs.map(function (f, fi) {
+          var ex = (f.instances || []).map(function (x) { return "“" + esc(x) + "”"; }).join(" · ");
+          var tr = [];
+          if (f.term_he) tr.push("<bdi>" + esc(f.term_he) + "</bdi>");
+          if (f.term_ar) tr.push("<bdi>" + esc(f.term_ar) + "</bdi>");
+          return "<li>" + ed("focus_structures." + fi + ".student_label", f.student_label || f.category || "", "b")
+            + (tr.length ? '<span class="cp-langterm">' + tr.join(" · ") + "</span>" : "")
+            + (ex ? '<div class="cp-langex">' + ex + "</div>" : "")
+            + (f.notice ? '<div class="cp-langnote">' + ed("focus_structures." + fi + ".notice", f.notice) + "</div>" : "")
+            + "</li>"; }).join("")
+      + "</ol></div>";
+  }
+  // focus_structure_near_misses is deliberately NOT rendered: teacher-only.
+  var keyed = (ws.questions || []).filter(function (q) { return q.definitive || q.rubric_ref; });
+  if (keyed.length) {
+    h += '<div class="cp-card cp-key"><h2>Teacher Answer Key</h2>' + keyed.map(function (q) {
+      var qi = ws.questions.indexOf(q);
+      var body = "";
+      var correct = (q.options || []).map(function (o, oi) { return o.is_correct ?
+        '<div class="cp-option correct"><span class="check">&#10003;</span><span class="onum">'
+        + roman(oi + 1).toLowerCase() + ')</span>'
+        + ed("questions." + qi + ".options." + oi + ".text", o.text) + "</div>" : ""; }).join("");
+      if (correct) body = correct;
+      else if (q.answer_key) body = '<div class="cp-option correct"><span class="check">&#10003;</span>' + ed("questions." + qi + ".answer_key", q.answer_key) + "</div>";
+      else body = '<div class="cp-rubric">Rubric: ' + esc(q.rubric_ref || "") + "</div>";
+      return "<p><b>Q" + (q.n || "") + "</b></p>" + body; }).join("") + "</div>";
+  }
+  var v = ws.validation || {}; var env = (v.lexical_envelope || {});
+  var ratio = typeof env.in_envelope_ratio === "number" ? (env.in_envelope_ratio * 100).toFixed(1) + "%" : "n/a";
+  h += '<div class="cp-card"><h2>Validation</h2><div class="cp-validation">'
+    + (v.schema_valid ? '<span class="ok">&#10003;</span>' : '<span class="bad">&#10007;</span>') + " structure · "
+    + (v.keys_complete ? '<span class="ok">&#10003;</span>' : '<span class="bad">&#10007;</span>') + " answer keys · "
+    + "word level " + ratio + " — checked " + esc(String(v.validated_at || "")) + "</div></div>";
+  h += '<div class="cp-footer">Capish worksheet · ' + esc(serverStatus)
+    + " · generated " + esc(String(gen.generated_at || "")) + " on " + esc(String(gen.model || ""))
+    + " · skill v" + esc(String(gen.skill_version || "")) + "</div></div>";
+  document.getElementById("main").innerHTML =
+    '<div class="capish-preview">' + h + '<div id="cp-overlay"></div></div>';
+  bindEditing();
+  renderBanners();
+}
+
+// ---------- edit mode wiring ----------
+function bindEditing() {
+  var bar = document.getElementById("cp-bar");
+  bar.innerHTML = '<button class="cp-btn' + (editing ? " cp-active" : "") + '" id="cp-editmode">'
+    + (editing ? "&#10003; Done editing" : "&#9998; Edit") + "</button>"
+    + '<span class="cp-hint" id="cp-savestate">'
+    + esc(saveMsg || (editing ? "Edit mode — type your changes; they save by themselves"
+                              : "All changes saved ✓")) + "</span>"
+    + '<button class="cp-btn cp-done" id="cp-done">&#128228; Approve</button>';
+  document.getElementById("cp-done").onclick = markDone;
+  document.getElementById("cp-editmode").onclick = function () {
+    editing = !editing;
+    if (!editing) flushSave();  // leaving edit mode saves right away
+    else saveMsg = "";
+    render();
+  };
+  document.body.classList.toggle("cp-editing", editing);
+  if (!editing) return;
+  Array.prototype.forEach.call(document.querySelectorAll(".cp-ed"), function (el) {
+    el.contentEditable = "true";
+    el.addEventListener("input", function () {
+      noteEdit(el.dataset.path, el.innerText);
+    });
+  });
+}
+
+// Vocabulary jump links: never let the browser navigate (hash changes would
+// pollute the ?id= URL); scroll with JS and flash the target ourselves.
+document.addEventListener("click", function (ev) {
+  var a = ev.target && ev.target.closest ? ev.target.closest('a[href^="#"]') : null;
+  if (!a) return;
+  ev.preventDefault();
+  var el = document.getElementById(a.getAttribute("href").slice(1));
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.remove("cp-flash"); void el.offsetWidth; el.classList.add("cp-flash");
+});
+
+// warn before closing with unsaved edits
+window.addEventListener("beforeunload", function (ev) {
+  if (dirty || saving) { ev.preventDefault(); ev.returnValue = ""; }
+});
+
+// ---------- boot ----------
+function boot() {
+  if (!WS_ID) {
+    centerMsg("<h3>No worksheet selected</h3><p>Open the editor from the worksheet's " +
+      "<b>edit link</b> in Claude, so it knows which worksheet to load.</p>");
+    return;
+  }
+  setStatus("loading worksheet…");
+  fetch(wsPath(), { credentials: "include" })
+    .then(function (r) {
+      if (r.status === 401) {
+        setStatus("");
+        centerMsg("<h3>Sign in</h3><p>Sign in with your <b>@hilma.tech</b> Google account " +
+          "to open the worksheet editor.</p>" +
+          '<a class="btn" href="' + esc(loginUrl()) + '">Sign in with Google</a>');
+        return null;
+      }
+      if (r.status === 404) {
+        setStatus("");
+        centerMsg("<h3>Worksheet not found</h3><p>This worksheet does not exist (it may have " +
+          "been archived). Go back to Claude and ask for the latest edit link.</p>");
+        return null;
+      }
+      if (!r.ok) throw new Error("server error " + r.status);
+      return r.json();
+    })
+    .then(function (w) {
+      if (!w) return;
+      adoptWorksheet(w);
+      setStatus("editing — changes save to the Capish content server");
+      render();
+    })
+    .catch(function (err) {
+      setStatus("could not load", true);
+      centerMsg('<p class="err">' + esc((err && err.message) || String(err)) + "</p>" +
+        "<p>Could not load the worksheet from the server. Check your connection and reload.</p>");
+    });
+}
+boot();
+</script>
+</body>
+</html>
