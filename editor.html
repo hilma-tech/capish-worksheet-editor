@@ -176,6 +176,16 @@ var qs = new URLSearchParams(location.search);
 // BASE is the service base path (§2 of the contract). ?api=... overrides it
 // for development against a local stub.
 var BASE = qs.get("api") || "/api/agents/publisher";
+// Session cookies go only to our own origin (the real server serves this
+// page itself, §7). A cross-origin BASE is the dev topology — the stub
+// answers Access-Control-Allow-Origin:*, which browsers reject for
+// credentialed requests, so credentials must be omitted there.
+var CREDS = (function () {
+  try {
+    return new URL(BASE, location.href).origin === location.origin
+      ? "include" : "omit";
+  } catch (e) { return "include"; }
+})();
 // Placeholder — the real login path is server-side work; keep it one constant.
 var LOGIN_PATH = "/auth/login";
 var WS_ID = qs.get("id") || "";
@@ -228,7 +238,7 @@ function apiWrite(method, path, body, extraHeaders) {
   if (tok) headers["X-CSRF-Token"] = tok;
   var k; for (k in (extraHeaders || {})) headers[k] = extraHeaders[k];
   return fetch(path, { method: method, headers: headers,
-                       credentials: "include", body: JSON.stringify(body) });
+                       credentials: CREDS, body: JSON.stringify(body) });
 }
 function readError(r) {
   return r.json().then(function (d) { return (d && d.error) || {}; },
@@ -556,11 +566,16 @@ function bannersHtml() {
       + 'worksheet was last saved — the Doc is the source of truth.</div>';
   }
   if (valReport) {
+    // ValidationReport entries are {code?, message} on the contract, but the
+    // deployed validator emits plain strings — accept both.
+    var issueText = function (x) {
+      return typeof x === "string" ? x : ((x && (x.message || x.code)) || "");
+    };
     var fl = (valReport.failures || []).map(function (f) {
-      return "&#9888; " + esc(f.message || f.code || "");
+      return "&#9888; " + esc(issueText(f));
     }).join("<br>");
     var wl = (valReport.warnings || []).map(function (w) {
-      return "&#9651; " + esc(w.message || w.code || "");
+      return "&#9651; " + esc(issueText(w));
     }).join("<br>");
     b += '<div class="cp-card" id="cp-valreport"><b>The server refused the save — nothing was '
       + 'written:</b><br>' + (fl || "&#9888; validation failed")
@@ -767,7 +782,7 @@ function boot() {
     return;
   }
   setStatus("loading worksheet…");
-  fetch(wsPath(), { credentials: "include" })
+  fetch(wsPath(), { credentials: CREDS })
     .then(function (r) {
       if (r.status === 401) {
         setStatus("");
