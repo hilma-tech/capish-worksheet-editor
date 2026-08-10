@@ -1,9 +1,13 @@
 # capish-worksheet-editor — retired
 
 **This repository is retired. The worksheet editor lives in
-[`hilma-tech/capish-content`](https://github.com/hilma-tech/capish-content), at
-`capish-publisher/src/ws/`, and is served by the publisher itself at
+[`hilma-tech/capish-publisher`](https://github.com/hilma-tech/capish-publisher),
+at `capish-publisher/src/ws/`, and is served by the publisher itself at
 `/api/agents/publisher/editor`.**
+
+> That repo is being renamed to **`hilma-tech/capish-content`** — it now holds the
+> publisher, the generator skill and the content knowledge base together. GitHub
+> redirects the old name, so the link above keeps working either way.
 
 ## What happened
 
