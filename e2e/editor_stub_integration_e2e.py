@@ -75,9 +75,11 @@ from test_validator_contract import BODY, lesson, vw  # noqa: E402
 
 # Replacement passages for "teacher edited the Doc" drift — same ones the
 # stub's conformance tests use (built only from the fixture's own words, so
-# live-text re-validation stays inside the lexical envelope).
-LIVE2 = "Most people forgot half of the words after one week."
-LIVE3 = ("People forget new words very fast. "
+# live-text re-validation stays inside the lexical envelope). Numbered `I. `
+# per v0.15.6 (ADR-0006): high-school passages carry in-text numerals and
+# the write gate enforces them.
+LIVE2 = "I. Most people forgot half of the words after one week."
+LIVE3 = ("I. People forget new words very fast. "
          "The study was repeated with a bigger group.")
 
 # Editor edits typed in the UI. Both stay inside the fixture's lexical
@@ -375,7 +377,10 @@ def test_4_doc_drift_banner(browser, web_port, stub):
         check(banner.count() == 1, "in_sync/Doc-wins banner missing")
         check("the Doc is the source of truth" in banner.inner_text(),
               "banner wording wrong: " + banner.inner_text())
-        check(LIVE2 in page.locator("#main").inner_text(),
+        # the editor lifts the leading `I. ` into the margin-numeral slot, so
+        # match the numeral-stripped body (same treatment as test_1)
+        check(re.sub(r"^[IVXLC]+\.\s+", "", LIVE2)
+              in page.locator("#main").inner_text(),
               "live (drifted) Doc text must be what renders")
         # questions still editable and savable against the LIVE text
         page.click("#cp-editmode")
