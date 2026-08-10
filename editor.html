@@ -179,19 +179,11 @@ a.vhit.reused { border-bottom: 2px dotted var(--primary); }
 // version tokens and folder placement. Passage text belongs to the Google
 // Doc and is shown READ-ONLY here.
 var qs = new URLSearchParams(location.search);
-// BASE is the service base path (§2 of the contract). ?api=... overrides it
-// for development against a local stub.
-var BASE = qs.get("api") || "/api/agents/publisher";
-// Session cookies go only to our own origin (the real server serves this
-// page itself, §7). A cross-origin BASE is the dev topology — the stub
-// answers Access-Control-Allow-Origin:*, which browsers reject for
-// credentialed requests, so credentials must be omitted there.
-var CREDS = (function () {
-  try {
-    return new URL(BASE, location.href).origin === location.origin
-      ? "include" : "omit";
-  } catch (e) { return "include"; }
-})();
+// BASE is the service base path (§2 of the contract). The publisher serves
+// this page itself (§7), so the API is same-origin by construction and the
+// session cookie always rides along.
+var BASE = "/api/agents/publisher";
+var CREDS = "include";
 // Placeholder — the real login path is server-side work; keep it one constant.
 var LOGIN_PATH = "/auth/login";
 var WS_ID = qs.get("id") || "";
@@ -210,7 +202,7 @@ var pendingEdits = {};  // path -> latest value; replayed on STALE_VERSION merge
 var staleNotice = false, valReport = null, authNeeded = false;
 var saveMsg = "";
 
-// exposed for the local stub + e2e tests; not part of any contract
+// exposed for the e2e tests; not part of any contract
 window.__capishState = {
   get ws() { return ws; }, get version() { return version; },
   get dirty() { return dirty; }, get pendingEdits() { return pendingEdits; }
