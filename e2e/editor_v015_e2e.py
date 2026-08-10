@@ -12,6 +12,7 @@ import copy
 import functools
 import http.server
 import json
+import re
 import sys
 import threading
 import time
@@ -66,7 +67,12 @@ def make_worksheet():
                      "word_count": 42, "paragraph_count": 2,
                      "genre": "expository", "hook": "why cities sizzle",
                      "source": "original",
-                     "glossed_words": [{"word": "asphalt", "gloss": "אספלט"}]},
+                     # asphalt: glossed but NOT in vocabulary[]
+                     # heat: glossed AND a "new" vocabulary word
+                     # store: glossed lemma appearing inflected ("stored")
+                     "glossed_words": [{"word": "asphalt", "gloss": "אספלט"},
+                                       {"word": "heat", "gloss": "חום"},
+                                       {"word": "store", "gloss": "לאחסן"}]},
             "review": {"status": "draft"},
             "validation": {"schema_valid": True, "keys_complete": True,
                            "lexical_envelope": {"in_envelope_ratio": 0.97},
@@ -76,8 +82,9 @@ def make_worksheet():
         },
         "passage": {
             "doc_file_id": "doc123",
-            "body": ("Cities are often warmer than the countryside around them.\n"
-                     "At night, concrete and asphalt release the heat they stored during the day."),
+            # high-school wire form: the numeral is IN the text (I. / II. …)
+            "body": ("I. Cities are often warmer than the countryside around them.\n"
+                     "II. At night, concrete and asphalt release the heat they stored during the day."),
             "live_hash": "sha256:abc", "in_sync": True, "doc_missing": False},
         "version": {"sidecar_token": "s1", "doc_token": "d1"},
         "links": {"editor_url": "https://capish.me/api/agents/publisher/editor?id=w123",
@@ -205,6 +212,107 @@ def test_1_load_renders(browser, port):
               "question prompt not editable in edit mode")
     finally:
         ctx.close()
+
+
+def test_1b_intext_numerals_and_glossing(browser, port):
+    """In-text Roman numerals land in the cp-pnum slot (never doubled, never
+    vocab-matched); glossed_words get the .glossed affordance + tooltip."""
+    api = StubApi(make_worksheet())
+    ctx, page = open_editor(browser, port, api)
+    try:
+        paras_loc = page.locator(".cp-para")
+        pnums = page.locator(".cp-para .cp-pnum")
+        check(paras_loc.count() == 2, "expected 2 passage paragraphs")
+        check(pnums.count() == 2, "each numbered paragraph must get a cp-pnum")
+        check(pnums.nth(0).inner_text() == "I", "first numeral must be the in-text I")
+        check(pnums.nth(1).inner_text() == "II", "second numeral must be the in-text II")
+        # (a) no double numeral: the "I. " prefix is stripped from the body
+        p1 = paras_loc.nth(0).inner_text()
+        p2 = paras_loc.nth(1).inner_text()
+        check("I." not in p1, f"numeral prefix not stripped (doubled): {p1[:40]!r}")
+        check("II." not in p2, f"numeral prefix not stripped (doubled): {p2[:40]!r}")
+        check("Cities are often warmer" in p1, "paragraph text lost while stripping")
+        check("At night, concrete" in p2, "paragraph text lost while stripping")
+        # (b) the stripped numeral is never vocab-highlighted
+        check(page.locator(".cp-pnum a").count() == 0,
+              "numeral must not be wrapped in a vocab anchor")
+        vhits = page.locator(".cp-para a.vhit")
+        for i in range(vhits.count()):
+            t = vhits.nth(i).inner_text().strip()
+            check(not re.fullmatch(r"[IVXLC]+", t), f"numeral vocab-highlighted: {t!r}")
+        # (c) glossed word that is ALSO vocabulary: combined classes, tooltip
+        # AND the chip-link behavior all on one anchor
+        heat = page.locator(".cp-para a.vhit.new.glossed")
+        check(heat.count() == 1, "vocab+glossed combined hit missing for 'heat'")
+        check(heat.inner_text() == "heat", f"wrong combined hit: {heat.inner_text()!r}")
+        check(heat.get_attribute("title") == "חום", "gloss tooltip missing on combined hit")
+        check(heat.get_attribute("href") == "#vw-0", "chip link lost on combined hit")
+        # (d) glossed-but-not-vocabulary words are still wrapped (asphalt),
+        # and inflected forms match via the same machinery (store -> stored)
+        spans = page.locator(".cp-para span.glossed")
+        by_text = {spans.nth(i).inner_text(): spans.nth(i).get_attribute("title")
+                   for i in range(spans.count())}
+        check("asphalt" in by_text, f"non-vocab glossed word not wrapped; got {by_text}")
+        check(by_text["asphalt"] == "אספלט", "tooltip wrong on non-vocab glossed word")
+        check("stored" in by_text, "inflected form of glossed lemma not wrapped")
+        check(by_text["stored"] == "לאחסן", "tooltip wrong on inflected glossed hit")
+        # the gloss strip below the passage is unchanged
+        strip = page.locator(".cp-gloss-list")
+        check(strip.count() == 1, "gloss strip below the passage missing")
+        for w in ("asphalt", "heat", "store"):
+            check(w in strip.inner_text(), f"gloss strip lost {w!r}")
+    finally:
+        ctx.close()
+
+
+def test_1c_legacy_autonumbering(browser, port):
+    """(e) legacy unnumbered passages keep today's behavior exactly: auto
+    Roman numerals in the anchored (lesson) layout, no numerals otherwise;
+    and when in-text numerals exist they win over the computed ones."""
+    legacy = make_worksheet()
+    legacy["passage"]["body"] = (
+        "Cities are often warmer than the countryside around them.\n"
+        "At night, concrete and asphalt release the heat they stored during the day.")
+    legacy["sidecar"]["questions"][0]["after_paragraph"] = 1   # lesson layout
+    api = StubApi(legacy)
+    ctx, page = open_editor(browser, port, api)
+    try:
+        pnums = page.locator(".cp-para .cp-pnum")
+        check(pnums.count() == 2, "legacy anchored passage must auto-number")
+        check(pnums.nth(0).inner_text() == "I", "auto numeral I missing")
+        check(pnums.nth(1).inner_text() == "II", "auto numeral II missing")
+        check("Cities are often warmer" in page.locator(".cp-para").nth(0).inner_text(),
+              "legacy paragraph text must be untouched")
+    finally:
+        ctx.close()
+
+    flat = make_worksheet()
+    flat["passage"]["body"] = legacy["passage"]["body"]        # unnumbered, no anchors
+    api2 = StubApi(flat)
+    ctx2, page2 = open_editor(browser, port, api2)
+    try:
+        check(page2.locator(".cp-para").count() == 2, "flat passage must render")
+        check(page2.locator(".cp-para .cp-pnum").count() == 0,
+              "unnumbered flat passage must stay numeral-free (current behavior)")
+    finally:
+        ctx2.close()
+
+    # in-text numerals win over the computed roman(i+1) in the lesson layout
+    shifted = make_worksheet()
+    shifted["passage"]["body"] = (
+        "II. Cities are often warmer than the countryside around them.\n"
+        "III. At night, concrete and asphalt release the heat they stored during the day.")
+    shifted["sidecar"]["questions"][0]["after_paragraph"] = 1
+    api3 = StubApi(shifted)
+    ctx3, page3 = open_editor(browser, port, api3)
+    try:
+        pnums3 = page3.locator(".cp-para .cp-pnum")
+        check(pnums3.nth(0).inner_text() == "II",
+              "in-text numeral must beat the computed one")
+        check(pnums3.nth(1).inner_text() == "III",
+              "in-text numeral must beat the computed one")
+    finally:
+        ctx3.close()
 
 
 def test_2_save_put_ifmatch_stripped_status(browser, port):
@@ -401,6 +509,8 @@ def main():
 
     tests = [
         ("load renders title, questions, read-only passage", test_1_load_renders),
+        ("in-text numerals + glossed-word highlighting", test_1b_intext_numerals_and_glossing),
+        ("legacy auto-numbering unchanged; in-text numeral wins", test_1c_legacy_autonumbering),
         ("save: PUT + If-Match + stripped review.status + CSRF", test_2_save_put_ifmatch_stripped_status),
         ("STALE_VERSION: re-apply edits, retry once", test_3_stale_version_retry_once),
         ("STALE_VERSION twice: banner, no third PUT", test_3b_stale_twice_banner),

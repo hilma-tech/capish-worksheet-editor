@@ -33,6 +33,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -229,9 +230,12 @@ def test_1_render_real_worksheet(browser, web_port, stub):
         for q in sidecar["questions"]:
             first_line = q["prompt"].splitlines()[0]
             check(first_line in body, "question missing: " + first_line)
-        # passage: every server-normalized paragraph is on the page, read-only
+        # passage: every server-normalized paragraph is on the page, read-only.
+        # The in-text "I. " numeral prefix is lifted into the cp-pnum slot, so
+        # match the paragraph text without it.
         for para in ws["passage"]["body"].split("\n"):
-            check(para[:60] in body, "passage paragraph missing: " + para[:60])
+            text = re.sub(r"^[IVXLC]+\.\s+", "", para)
+            check(text[:60] in body, "passage paragraph missing: " + text[:60])
         check(page.locator('[data-path="text.body"]').count() == 0,
               "passage must not be an editable field")
         check("read-only" in body, "read-only affordance text missing")

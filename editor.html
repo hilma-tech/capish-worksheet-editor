@@ -104,6 +104,12 @@ html { scroll-behavior: smooth; }
 a.vhit { text-decoration: none; color: inherit; }
 a.vhit.new { color: var(--secondary); border-bottom: 2px solid var(--secondary-bright); font-weight: 600; }
 a.vhit.reused { border-bottom: 2px dotted var(--primary); }
+/* glossed-in-app words (text.glossed_words): soft violet tint + dotted
+   underline, distinct from the pink/solid (new) and blue/dotted (reused)
+   vocab styles. On a word that is ALSO a vocab hit, the vocab underline
+   wins (higher specificity) and the tint + tooltip stack on top. */
+.cp-passage .glossed { background: #f4eefb; border-bottom: 2px dotted #8a63a8; border-radius: 3px; }
+.cp-passage span.glossed { cursor: help; }
 .cp-word .cp-wlink { text-decoration: none; color: inherit; }
 .cp-word .cp-glossline { display: block; font-size: 0.78rem; font-weight: 400; color: var(--gray); margin-top: 1px; }
 :target, .cp-flash { animation: cp-flash 1.2s ease-out; }
@@ -494,9 +500,12 @@ function inflect(w) {
 function hlBody(text, seen) {
   // wrap vocabulary occurrences (any inflected form) with anchors linking
   // to the chips (and back); `seen` may be shared across calls so that
-  // first-occurrence ids stay unique when the text renders per-paragraph
+  // first-occurrence ids stay unique when the text renders per-paragraph.
+  // text.glossed_words occurrences (the words Capish will actually gloss
+  // in-app) additionally get a .glossed marker + the gloss as a title
+  // tooltip — wrapped even when the word is not in vocabulary[].
   seen = seen || {};
-  var map = {}, words = [];
+  var map = {}, glossMap = {}, words = [];
   ((ws && ws.vocabulary) || []).forEach(function (v, i) {
     if (!v.word) return;
     var entry = { i: i, st: v.status === "new" ? "new" : "reused" };
@@ -509,14 +518,30 @@ function hlBody(text, seen) {
       }
     });
   });
+  ((ws && ws.text && ws.text.glossed_words) || []).forEach(function (g) {
+    if (!g.word) return;
+    var parts = g.word.toLowerCase().split(/\s+/);
+    inflect(parts[0]).forEach(function (form) {
+      var full = [form].concat(parts.slice(1)).join(" ");
+      if (!(full in glossMap)) {
+        glossMap[full] = g.gloss || "";
+        if (!(full in map)) words.push(full.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      }
+    });
+  });
   var escd = esc(text);
   if (!words.length) return escd;
   words.sort(function (a, b) { return b.length - a.length; });
   var re = new RegExp("\\b(" + words.join("|") + ")\\b", "gi");
   return escd.replace(re, function (m) {
-    var e = map[m.toLowerCase()]; if (!e) return m;
+    var low = m.toLowerCase();
+    var e = map[low], glossed = low in glossMap;
+    if (!e && !glossed) return m;
+    var titleAttr = glossed ? ' title="' + esc(glossMap[low]) + '"' : "";
+    if (!e) return '<span class="glossed"' + titleAttr + ">" + m + "</span>";
     var idattr = seen[e.i] ? "" : ' id="vt-' + e.i + '"'; seen[e.i] = 1;
-    return '<a class="vhit ' + e.st + '"' + idattr + ' href="#vw-' + e.i + '">' + m + "</a>";
+    return '<a class="vhit ' + e.st + (glossed ? " glossed" : "") + '"' + idattr + titleAttr
+      + ' href="#vw-' + e.i + '">' + m + "</a>";
   });
 }
 function roman(n) {
@@ -527,6 +552,13 @@ function paras() {
   // wire form of passage.body: one paragraph per line (§1 of the contract)
   return ((passage && passage.body) || "").split("\n")
     .filter(function (p) { return p.trim(); });
+}
+function splitPnum(p) {
+  // high-school passages carry their paragraph numeral in-text ("II. …");
+  // lift it into the cp-pnum slot so it is never doubled and never fed to
+  // hlBody (where it could be vocab-matched). Legacy texts return num:null.
+  var m = /^([IVXLC]+)\.\s+/.exec(p);
+  return m ? { num: m[1], text: p.slice(m[0].length) } : { num: null, text: p };
 }
 function ed(path, text, tag, cls) {
   tag = tag || "span";
@@ -622,17 +654,22 @@ function render() {
       + " words · read-only — edit the text in Google Docs)</span></h2>";
     var seen = {};
     if (hasAnchors) {
-      // lesson layout: read a little, answer a little
+      // lesson layout: read a little, answer a little; an in-text numeral
+      // wins over the computed one, absent numerals keep auto-numbering
       paras().forEach(function (p, i) {
-        h += '<div class="cp-passage cp-para"><span class="cp-pnum">' + roman(i + 1)
-          + "</span>" + hlBody(p, seen) + "</div>";
+        var sp = splitPnum(p);
+        h += '<div class="cp-passage cp-para"><span class="cp-pnum">' + (sp.num || roman(i + 1))
+          + "</span>" + hlBody(sp.text, seen) + "</div>";
         (anchored[i + 1] || []).forEach(function (q) {
           h += '<div class="cp-inline-q">' + qBlock(q, ws.questions.indexOf(q)) + "</div>";
         });
       });
     } else {
       paras().forEach(function (p) {
-        h += '<div class="cp-passage cp-para">' + hlBody(p, seen) + "</div>";
+        var sp = splitPnum(p);
+        h += '<div class="cp-passage cp-para">'
+          + (sp.num ? '<span class="cp-pnum">' + sp.num + "</span>" : "")
+          + hlBody(sp.text, seen) + "</div>";
       });
     }
     var gl = (ws.text && ws.text.glossed_words) || [];
